@@ -111,6 +111,7 @@ class Circle(BaseSketchObject):
         align (Align | tuple[Align, Align], optional): align MIN, CENTER, or MAX of object.
             Defaults to (Align.CENTER, Align.CENTER)
         mode (Mode, optional): combination mode. Defaults to Mode.ADD
+        rotation (float, optional): angle to rotate object. Defaults to 0
     """
 
     _applies_to = [BuildSketch._tag, BuildSheet._tag]
@@ -121,6 +122,7 @@ class Circle(BaseSketchObject):
         arc_size: float = 360.0,
         align: Align | tuple[Align, Align] | None = (Align.CENTER, Align.CENTER),
         mode: Mode = Mode.ADD,
+        rotation: float = 0,
     ):
 
         self.radius = radius
@@ -132,7 +134,7 @@ class Circle(BaseSketchObject):
             if arc_size == 360.0
             else Face.revolve(Edge.make_line((radius, 0), (0, 0)), arc_size, Axis.Z)
         )
-        super().__init__(face, 0, self.align, mode)
+        super().__init__(face, rotation, self.align, mode)
 
 
 class Ellipse(BaseSketchObject):

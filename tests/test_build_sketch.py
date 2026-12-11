@@ -280,6 +280,7 @@ class TestBuildSketchObjects(unittest.TestCase):
             c = Circle(20)
         self.assertEqual(c.radius, 20)
         self.assertEqual(c.arc_size, 360)
+        self.assertEqual(c.rotation, 0)
         self.assertEqual(c.align, (Align.CENTER, Align.CENTER))
         self.assertEqual(c.mode, Mode.ADD)
         self.assertAlmostEqual(test.sketch.area, pi * 20**2, 5)
@@ -290,10 +291,46 @@ class TestBuildSketchObjects(unittest.TestCase):
             c = Circle(20, arc_size=180)
         self.assertEqual(c.radius, 20)
         self.assertEqual(c.arc_size, 180)
+        self.assertEqual(c.rotation, 0)
         self.assertEqual(c.align, (Align.CENTER, Align.CENTER))
         self.assertEqual(c.mode, Mode.ADD)
         self.assertAlmostEqual(test.sketch.area, (pi * 20**2) / 2, 5)
         self.assertEqual(c.faces()[0].normal_at(), Vector(0, 0, 1))
+
+    def test_circle_rotation(self):
+        with BuildSketch() as test:
+            c = Circle(10, arc_size=180, rotation=90)
+        self.assertEqual(c.radius, 10)
+        self.assertEqual(c.arc_size, 180)
+        self.assertEqual(c.rotation, 90)
+        self.assertAlmostEqual(test.sketch.area, (pi * 10**2) / 2, 5)
+        bbox = test.sketch.bounding_box()
+        self.assertTupleAlmostEquals(bbox.min, (-5, -10, 0), 5)
+        self.assertTupleAlmostEquals(bbox.max, (5, 10, 0), 5)
+
+        full = Circle(10, rotation=45)
+        self.assertEqual(full.rotation, 45)
+        self.assertAlmostEqual(full.area, pi * 10**2, 5)
+        self.assertTupleAlmostEquals(
+            full.edges()[0].position_at(0),
+            (10 / 2**0.5, 10 / 2**0.5, 0),
+            5,
+        )
+
+    def test_circle_positional_args(self):
+        with BuildSketch() as test:
+            c = Circle(5, 180, Align.MIN, Mode.PRIVATE)
+        self.assertEqual(c.radius, 5)
+        self.assertEqual(c.arc_size, 180)
+        self.assertEqual(c.align, (Align.MIN, Align.MIN))
+        self.assertEqual(c.mode, Mode.PRIVATE)
+        self.assertEqual(c.rotation, 0)
+        self.assertAlmostEqual(c.area, (pi * 5**2) / 2, 5)
+        self.assertEqual(len(test.sketch.faces()), 0)
+
+        rotated = Circle(5, 180, Align.MIN, Mode.PRIVATE, 90)
+        self.assertEqual(rotated.rotation, 90)
+        self.assertAlmostEqual(rotated.area, (pi * 5**2) / 2, 5)
 
     def test_ellipse(self):
         with BuildSketch() as test:
