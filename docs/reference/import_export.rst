@@ -38,6 +38,8 @@ The exporters and importers. :ref:`import_export` shows how they are used.
 
 .. autofunction:: export_to_pcbway
 
+.. autofunction:: export_to_kineticad
+
 ******
 Meshes
 ******

@@ -298,4 +298,5 @@ __all__ = [
     "export_brep",
     "export_obj",
     "export_to_pcbway",
+    "export_to_kineticad",
 ]

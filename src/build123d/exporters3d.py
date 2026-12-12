@@ -732,3 +732,91 @@ def export_to_pcbway(
         warnings.warn(f"webbrowser failed to open on pricing page {redirect_url}")
 
     return redirect_url
+
+
+def export_to_kineticad(
+    to_export: Shape,
+    unit: Unit = Unit.MM,
+    write_pcurves: bool = True,
+    precision_mode: PrecisionMode = PrecisionMode.AVERAGE,
+) -> str:
+    """Export a shape to KinetiCAD for a CNC machining price.
+
+    This function writes ``to_export`` to a temporary STEP file, uploads that file
+    to KinetiCAD's public parts API, opens the returned part page in the default
+    browser, and returns the page URL. The page shows the measured part and, once
+    the machining plan is priced, the price and delivery date for CNC machining by
+    machine shops in the US. No account is needed. KinetiCAD keeps the uploaded
+    file for 30 days. The part must be a single solid.
+
+    Args:
+        to_export (Shape): a single solid; its ``label``, if set, names the part
+        unit (Unit, optional): shape units. Defaults to Unit.MM.
+        write_pcurves (bool, optional): write parametric curves to the STEP file.
+            Defaults to True.
+        precision_mode (PrecisionMode, optional): geometric data precision.
+            Defaults to PrecisionMode.AVERAGE.
+
+    Raises:
+        RuntimeError: KinetiCAD did not accept the part, for example because it is
+            not a single solid; the message says why.
+
+    Returns:
+        str: URL of the part page
+    """
+    upload_url = "https://get.kineticad.ai/api/agent/parts"
+    page_url = ""
+    data = {"name": to_export.label} if to_export.label else {}
+
+    # Export the part to a temp file
+    step_file = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".step", delete=False) as tmp:
+            step_file = Path(tmp.name)
+
+        # Re-open the tmp file to help with Windows compatibility
+        export_step(
+            to_export,
+            step_file,
+            unit=unit,
+            write_pcurves=write_pcurves,
+            precision_mode=precision_mode,
+        )
+
+        # Transfer the step file
+        with open(step_file, "rb") as f:
+            response = requests.post(
+                upload_url,
+                files={"file": (step_file.name, f, "application/step")},
+                data=data,
+                timeout=(10, 120),
+            )
+
+        # Errors come back as JSON with a message that says what to change
+        try:
+            result = response.json()
+        except ValueError:
+            result = None
+        if isinstance(result, dict) and isinstance(result.get("error"), dict):
+            raise RuntimeError(
+                f"KinetiCAD did not accept the part: {result['error'].get('message')}"
+            )
+        response.raise_for_status()
+        if result is None:
+            raise RuntimeError(
+                f"KinetiCAD returned a non-JSON response: {response.text[:500]}"
+            )
+        page_url = (result.get("links") or {}).get("see_in_3d")
+        if not isinstance(page_url, str):
+            raise RuntimeError(f"KinetiCAD returned no part page: {result}")
+        page_url += ("&" if "?" in page_url else "?") + "utm_source=build123d"
+
+    # Always remove the tmp file
+    finally:
+        if step_file is not None:
+            step_file.unlink(missing_ok=True)
+
+    if not webbrowser.open(page_url, new=2):
+        warnings.warn(f"webbrowser failed to open on part page {page_url}")
+
+    return page_url

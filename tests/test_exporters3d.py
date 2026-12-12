@@ -54,6 +54,7 @@ from build123d.exporters3d import (
     export_step,
     export_stl,
     export_to_pcbway,
+    export_to_kineticad,
 )
 from build123d.geometry import Color, Pos, Vector, VectorLike
 from build123d.objects_curve import Line
@@ -390,6 +391,182 @@ class TestExportToPcbWay(DirectApiTestCase):
             result = export_to_pcbway(Box(1, 1, 1))
 
         self.assertEqual(result, redirect_url)
+        self.assertEqual(len(uploaded_paths), 1)
+        self.assertFalse(uploaded_paths[0].exists())
+
+
+class TestExportToKinetiCAD(DirectApiTestCase):
+    part_page = "https://get.kineticad.ai/make?d=0123456789abcdef01234567"
+
+    def _mock_response(self, payload=None, json_error=None, http_error=None):
+        response = Mock()
+        response.text = "response body"
+        if http_error is None:
+            response.raise_for_status.return_value = None
+        else:
+            response.raise_for_status.side_effect = http_error
+        if json_error is None:
+            response.json.return_value = payload
+        else:
+            response.json.side_effect = json_error
+        return response
+
+    def _post_side_effect(self, response, uploaded_paths, sent_data):
+        def post(_url, files, data, timeout):
+            uploaded_paths.append(Path(files["file"][1].name))
+            sent_data.append(data)
+            return response
+
+        return post
+
+    @patch("build123d.exporters3d.webbrowser.open", return_value=True)
+    @patch("build123d.exporters3d.export_step")
+    @patch("build123d.exporters3d.requests.post")
+    def test_export_to_kineticad_success(
+        self,
+        mock_post,
+        mock_export_step,
+        mock_browser_open,
+    ):
+        response = self._mock_response(
+            {
+                "part_id": "0123456789abcdef01234567",
+                "links": {"see_in_3d": self.part_page},
+            }
+        )
+        uploaded_paths, sent_data = [], []
+        mock_post.side_effect = self._post_side_effect(
+            response, uploaded_paths, sent_data
+        )
+        box = Box(1, 1, 1)
+        box.label = "bracket"
+
+        result = export_to_kineticad(box)
+
+        expected = self.part_page + "&utm_source=build123d"
+        self.assertEqual(result, expected)
+        mock_export_step.assert_called_once()
+        mock_post.assert_called_once()
+        self.assertEqual(mock_post.call_args.kwargs["timeout"], (10, 120))
+        self.assertEqual(sent_data, [{"name": "bracket"}])
+        mock_browser_open.assert_called_once_with(expected, new=2)
+        self.assertEqual(len(uploaded_paths), 1)
+        self.assertFalse(uploaded_paths[0].exists())
+
+    @patch("build123d.exporters3d.webbrowser.open")
+    @patch("build123d.exporters3d.export_step")
+    @patch("build123d.exporters3d.requests.post")
+    def test_export_to_kineticad_rejected_part_removes_temp_file(
+        self,
+        mock_post,
+        _mock_export_step,
+        mock_browser_open,
+    ):
+        response = self._mock_response(
+            {"error": {"code": "build_failed", "message": "not one closed solid"}},
+            http_error=requests.HTTPError("422"),
+        )
+        uploaded_paths, sent_data = [], []
+        mock_post.side_effect = self._post_side_effect(
+            response, uploaded_paths, sent_data
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "not one closed solid"):
+            export_to_kineticad(Box(1, 1, 1))
+
+        self.assertEqual(sent_data, [{}])
+        mock_browser_open.assert_not_called()
+        self.assertEqual(len(uploaded_paths), 1)
+        self.assertFalse(uploaded_paths[0].exists())
+
+    @patch("build123d.exporters3d.webbrowser.open")
+    @patch("build123d.exporters3d.export_step")
+    @patch("build123d.exporters3d.requests.post")
+    def test_export_to_kineticad_http_error_removes_temp_file(
+        self,
+        mock_post,
+        _mock_export_step,
+        mock_browser_open,
+    ):
+        response = self._mock_response(
+            json_error=ValueError("not json"),
+            http_error=requests.HTTPError("bad status"),
+        )
+        uploaded_paths, sent_data = [], []
+        mock_post.side_effect = self._post_side_effect(
+            response, uploaded_paths, sent_data
+        )
+
+        with self.assertRaises(requests.HTTPError):
+            export_to_kineticad(Box(1, 1, 1))
+
+        mock_browser_open.assert_not_called()
+        self.assertEqual(len(uploaded_paths), 1)
+        self.assertFalse(uploaded_paths[0].exists())
+
+    @patch("build123d.exporters3d.webbrowser.open")
+    @patch("build123d.exporters3d.export_step")
+    @patch("build123d.exporters3d.requests.post")
+    def test_export_to_kineticad_non_json_response_removes_temp_file(
+        self,
+        mock_post,
+        _mock_export_step,
+        mock_browser_open,
+    ):
+        response = self._mock_response(json_error=ValueError("not json"))
+        uploaded_paths, sent_data = [], []
+        mock_post.side_effect = self._post_side_effect(
+            response, uploaded_paths, sent_data
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "non-JSON response"):
+            export_to_kineticad(Box(1, 1, 1))
+
+        mock_browser_open.assert_not_called()
+        self.assertEqual(len(uploaded_paths), 1)
+        self.assertFalse(uploaded_paths[0].exists())
+
+    @patch("build123d.exporters3d.webbrowser.open")
+    @patch("build123d.exporters3d.export_step")
+    @patch("build123d.exporters3d.requests.post")
+    def test_export_to_kineticad_no_part_page_removes_temp_file(
+        self,
+        mock_post,
+        _mock_export_step,
+        mock_browser_open,
+    ):
+        response = self._mock_response({"part_id": "0123456789abcdef01234567"})
+        uploaded_paths, sent_data = [], []
+        mock_post.side_effect = self._post_side_effect(
+            response, uploaded_paths, sent_data
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "no part page"):
+            export_to_kineticad(Box(1, 1, 1))
+
+        mock_browser_open.assert_not_called()
+        self.assertEqual(len(uploaded_paths), 1)
+        self.assertFalse(uploaded_paths[0].exists())
+
+    @patch("build123d.exporters3d.webbrowser.open", return_value=False)
+    @patch("build123d.exporters3d.export_step")
+    @patch("build123d.exporters3d.requests.post")
+    def test_export_to_kineticad_browser_warning(
+        self,
+        mock_post,
+        _mock_export_step,
+        _mock_browser_open,
+    ):
+        response = self._mock_response({"links": {"see_in_3d": self.part_page}})
+        uploaded_paths, sent_data = [], []
+        mock_post.side_effect = self._post_side_effect(
+            response, uploaded_paths, sent_data
+        )
+
+        with self.assertWarnsRegex(Warning, "webbrowser failed"):
+            result = export_to_kineticad(Box(1, 1, 1))
+
+        self.assertEqual(result, self.part_page + "&utm_source=build123d")
         self.assertEqual(len(uploaded_paths), 1)
         self.assertFalse(uploaded_paths[0].exists())
 
