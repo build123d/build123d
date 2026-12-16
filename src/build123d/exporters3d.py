@@ -40,7 +40,6 @@ import requests
 from anytree import PreOrderIter
 from nanocct.APIHeaderSection import APIHeaderSection_MakeHeader
 from nanocct.BinTools import BinTools_FormatVersion
-from nanocct.BRepMesh import BRepMesh_IncrementalMesh
 from nanocct.IFSelect import IFSelect_ReturnStatus
 from nanocct.IGESControl import IGESControl_Controller
 from nanocct.Interface import Interface_Static
@@ -562,10 +561,7 @@ def export_stl(
     if not output_path.parent.is_dir():
         raise FileNotFoundError(output_path.parent)
 
-    mesh = BRepMesh_IncrementalMesh(
-        to_export.wrapped, tolerance, True, angular_tolerance, True
-    )
-    mesh.Perform()
+    to_export.mesh(tolerance, angular_tolerance)
 
     writer = StlAPI_Writer()
 

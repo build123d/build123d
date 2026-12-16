@@ -150,6 +150,14 @@ class TestMeshProperties(unittest.TestCase):
 
 
 class TestAddShape(DirectApiTestCase):
+    def test_mesh_shape_refines_angle(self):
+        """The mesh conversion also honors a tighter angle on a meshed shape."""
+        sphere = Solid.make_sphere(1)
+        sphere.mesh(0.01, 0.3)
+        _, refined, _ = Mesher._mesh_shape(sphere, 0.01, 0.1)
+        _, fresh, _ = Mesher._mesh_shape(Solid.make_sphere(1), 0.01, 0.1)
+        self.assertEqual(len(refined), len(fresh))
+
     def test_add_shape(self):
         exporter = Mesher()
         blue_shape = Solid.make_box(1, 1, 1)
@@ -231,7 +239,8 @@ class TestAddShape(DirectApiTestCase):
             seen.append(face)
             return None if len(seen) == 1 else original(face, location)
 
-        return patch("build123d.mesher.BRep_Tool.Triangulation_s", missing_first)
+        # Hide a face during conversion, not during Shape.mesh's cache check.
+        return patch("build123d.mesher.BRep_Tool", Triangulation_s=missing_first)
 
     def test_faces_without_triangulation_are_skipped_with_a_warning(self):
         """A face the mesher produced nothing for is left out and reported; a
