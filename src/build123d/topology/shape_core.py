@@ -477,22 +477,15 @@ class Shape(NodeMixin, Generic[TOPODS]):
 
     @property
     def color(self) -> None | Color:
-        """Get the shape's color.  If it's None, get the color of the nearest
-        ancestor, assign it to this Shape and return this value."""
-        # Find the correct color for this node
-        if self._color is None:
-            # Find parent color
-            current_node: Compound | Shape | None = self
-            while current_node is not None:
-                parent_color = current_node._color
-                if parent_color is not None:
-                    break
-                current_node = current_node.parent
-            node_color = parent_color
-        else:
-            node_color = self._color
-        self._color = node_color  # Set the node's color for next time
-        return node_color
+        """Get the shape's color.  If it's None, return the color of the nearest
+        ancestor that has one. The inherited color isn't stored in this Shape, so it
+        follows later changes to the ancestor or to the Shape's parent."""
+        current_node: Compound | Shape | None = self
+        while current_node is not None:
+            if current_node._color is not None:
+                return current_node._color
+            current_node = current_node.parent
+        return None
 
     @color.setter
     def color(self, value: ColorLike | None) -> None:
@@ -501,22 +494,15 @@ class Shape(NodeMixin, Generic[TOPODS]):
 
     @property
     def material(self) -> None | FinishedMaterial:
-        """Get the shape's material.  If it's None, get the material of the nearest
-        ancestor, assign it to this Shape and return this value."""
-        # Find the correct material for this node
-        node_material = None
-        if self._material is None:
-            # Find parent material
-            current_node: Compound | Shape | None = self
-            while current_node is not None:
-                if current_node._material is not None:
-                    node_material = current_node._material
-                    break
-                current_node = current_node.parent
-        else:
-            node_material = self._material
-        self._material = node_material  # Set the node's material for next time
-        return node_material
+        """Get the shape's material.  If it's None, return the material of the nearest
+        ancestor that has one. The inherited material isn't stored in this Shape, so it
+        follows later changes to the ancestor or to the Shape's parent."""
+        current_node: Compound | Shape | None = self
+        while current_node is not None:
+            if current_node._material is not None:
+                return current_node._material
+            current_node = current_node.parent
+        return None
 
     @material.setter
     def material(self, value: FinishedMaterial | str | None) -> None:

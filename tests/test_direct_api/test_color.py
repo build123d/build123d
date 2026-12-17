@@ -35,6 +35,7 @@ import pytest
 from nanocct.Quantity import Quantity_ColorRGBA
 
 from build123d.geometry import Color
+from build123d.topology import Compound, Solid
 
 
 # Overloads
@@ -368,3 +369,33 @@ class TestColorEquality:
         assert hash(Color("red")) == hash(Color(1, 0, 0))
         assert len({Color("red"), Color(1, 0, 0), Color("blue")}) == 2
         assert Color(0, 0, 1) in {Color("blue"): "b"}
+
+
+class TestColorInheritance:
+    """A shape with no color of its own takes the nearest ancestor's."""
+
+    def test_follows_a_change_of_the_ancestors(self):
+        part = Solid.make_box(1, 1, 1)
+        assembly = Compound(children=[part])
+        assembly.color = Color("red")
+        assert part.color == Color("red")
+
+        assembly.color = Color("blue")
+        assert part.color == Color("blue")
+        assembly.color = None
+        assert part.color is None
+
+    def test_follows_a_change_of_parent(self):
+        part = Solid.make_box(1, 1, 1)
+        Compound(children=[part], color=Color("red"))
+        assert part.color == Color("red")
+
+        blue = Compound(children=[part], color=Color("blue"))
+        assert part.parent is blue
+        assert part.color == Color("blue")
+
+    def test_own_color_wins_over_the_ancestors(self):
+        part = Solid.make_box(1, 1, 1)
+        part.color = Color("green")
+        Compound(children=[part], color=Color("red"))
+        assert part.color == Color("green")
