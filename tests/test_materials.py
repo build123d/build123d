@@ -556,8 +556,16 @@ class TestMaterialInheritance(unittest.TestCase):
         assembly.material = metals.brass()
 
         self.assertIs(part.material, assembly.material)
-        # the walk caches the result so the next lookup is a straight read
-        self.assertIsNotNone(part._material)
+
+    def test_follows_a_change_of_the_ancestors(self):
+        part = Box(1, 1, 1).solid()
+        assembly = Compound(label="assembly", children=[part])
+        assembly.material = metals.brass()
+        self.assertIs(part.material, assembly.material)
+
+        walnut = wood.walnut()
+        assembly.material = walnut
+        self.assertIs(part.material, walnut)
 
     def test_own_material_wins_over_the_ancestor(self):
         walnut = wood.walnut()
