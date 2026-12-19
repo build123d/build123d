@@ -519,6 +519,21 @@ def test_pathlike_exporters(tmp_path, format, exporter):
     exporter(box, path)
 
 
+@pytest.mark.parametrize(
+    "radius, tolerance, angle", [(1, 0.01, 0.1), (0.01, 0.001, 0.3)]
+)
+def test_export_stl_refines_mesh(tmp_path, radius, tolerance, angle):
+    """A preview must not prevent angular or relative linear refinement."""
+    sphere = Sphere(radius)
+    sphere.mesh(0.01, 0.3)
+    previewed = tmp_path / "previewed.stl"
+    fresh = tmp_path / "fresh.stl"
+    assert export_stl(sphere, previewed, tolerance, angle)
+    assert export_stl(Sphere(radius), fresh, tolerance, angle)
+    # Binary STL has a fixed header and a fixed record size per triangle.
+    assert previewed.stat().st_size == fresh.stat().st_size
+
+
 def test_export_stl_missing_destination_directory(tmp_path):
     output_path = tmp_path / "missing" / "box.stl"
 
@@ -588,11 +603,13 @@ class TestTessellateWithUVs(DirectApiTestCase):
             def __getattr__(self, name):
                 return getattr(self.wrapped, name)
 
+        def without_uvs(face, location):
+            poly = triangulation(face, location)
+            return NoUVTriangulation(poly) if poly is not None else None
+
         with patch(
             "build123d.topology.shape_core.BRep_Tool.Triangulation_s",
-            side_effect=lambda face, location: NoUVTriangulation(
-                triangulation(face, location)
-            ),
+            side_effect=without_uvs,
         ):
             _, _, _, uvs = Box(1, 1, 1).tessellate_with_uvs(0.1, atlas_packing=False)
 

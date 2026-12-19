@@ -2209,19 +2209,38 @@ class Shape(NodeMixin, Generic[TOPODS]):
         return self._placed(tcast(TOPODS, downcast(self.wrapped.Located(loc.wrapped))))
 
     def mesh(self, tolerance: float, angular_tolerance: float = 0.1):
-        """Generate triangulation if none exists.
+        """Generate or refine the triangulation, reusing a sufficiently fine mesh.
 
         Args:
-          tolerance: float:
-          angular_tolerance: float:  (Default value = 0.1)
-
-        Returns:
-
+          tolerance: Relative linear deflection.
+          angular_tolerance: Angular deflection in radians.
         """
         if self.is_empty:
             raise ValueError("Cannot mesh an empty shape")
 
-        if not BRepTools.Triangulation_s(self.wrapped, tolerance):
+        # Triangulation_s checks absolute deflection, whereas the mesher
+        # below uses relative deflection. Neither checks the cached angle.
+        reuse = BRepTools.Triangulation_s(self.wrapped, tolerance)
+        loc = TopLoc_Location()
+        explorer = TopExp_Explorer(self.wrapped, ta.TopAbs_FACE)
+        while explorer.More():
+            poly = BRep_Tool.Triangulation_s(TopoDS.Face(explorer.Current()), loc)
+            if poly is not None:
+                params = poly.Parameters()
+                if (
+                    params is None
+                    or not params.HasAngle()
+                    or params.Angle() > angular_tolerance
+                ):
+                    # The incremental mesher alone can leave coarse polygons in place.
+                    BRepTools.Clean_s(self.wrapped)
+                    reuse = False
+                    break
+                if reuse and params.HasDeflection() and params.Deflection() > tolerance:
+                    reuse = False
+            explorer.Next()
+
+        if not reuse:
             BRepMesh_IncrementalMesh(
                 self.wrapped, tolerance, True, angular_tolerance, True
             )

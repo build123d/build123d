@@ -470,6 +470,24 @@ class TestShape(unittest.TestCase):
         self.assertEqual(len(verts), 24)
         self.assertEqual(len(triangles), 12)
 
+    def test_tessellate_refines_angle(self):
+        """A coarse preview must not limit a later, finer tessellation."""
+        sphere = Solid.make_sphere(1)
+        coarse = sphere.tessellate(0.01, 0.3)[1]
+        refined = sphere.tessellate(0.01, 0.1)[1]
+        fresh = Solid.make_sphere(1).tessellate(0.01, 0.1)[1]
+        self.assertGreater(len(refined), len(coarse))
+        self.assertEqual(len(refined), len(fresh))
+
+    def test_mesh_reuses_finer_angle(self):
+        """An equal or looser angle should not invoke the mesher again."""
+        sphere = Solid.make_sphere(1)
+        sphere.mesh(0.01, 0.1)
+        with patch("build123d.topology.shape_core.BRepMesh_IncrementalMesh") as mesh:
+            sphere.mesh(0.01, 0.1)
+            sphere.mesh(0.01, 0.3)
+            mesh.assert_not_called()
+
     def test_tessellate_missing_triangulation(self):
         """Faces without a triangulation are skipped."""
         with patch(

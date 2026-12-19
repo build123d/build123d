@@ -101,7 +101,6 @@ from nanocct.BRepBuilderAPI import (
     BRepBuilderAPI_Sewing,
 )
 from nanocct.BRepGProp import BRepGProp
-from nanocct.BRepMesh import BRepMesh_IncrementalMesh
 from nanocct.gp import gp_Pnt
 from nanocct.GProp import GProp_GProps
 from nanocct.Poly import Poly_MergeNodesTool
@@ -285,13 +284,7 @@ class Mesher:
         triangle that the merge collapses is dropped.
         """
         loc = TopLoc_Location()  # Face locations
-        BRepMesh_IncrementalMesh(
-            theShape=ocp_mesh.wrapped,
-            theLinDeflection=linear_deflection,
-            isRelative=True,
-            theAngDeflection=angular_deflection,
-            isInParallel=True,
-        )
+        ocp_mesh.mesh(linear_deflection, angular_deflection)
 
         # A smooth angle of pi merges nodes wherever they coincide; a smaller
         # one would keep them apart across a crease, as a display mesh wants
