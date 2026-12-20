@@ -2245,6 +2245,9 @@ class Face(Mixin2D[TopoDS_Face]):
     ) -> Face:
         """Apply 2D chamfer to a face
 
+        A vertex of the face where the two edges meet tangentially has no
+        corner to chamfer and is skipped.
+
         Args:
             distance (float): chamfer length
             distance2 (float): chamfer length
@@ -2255,6 +2258,7 @@ class Face(Mixin2D[TopoDS_Face]):
         Raises:
             ValueError: Cannot chamfer at this location
             ValueError: One or more vertices are not part of edge
+            ValueError: a vertex is not a vertex of this face
 
         Returns:
             Face: face with a chamfered corner(s)
@@ -2265,18 +2269,19 @@ class Face(Mixin2D[TopoDS_Face]):
         vertices = [vertex for vertex in vertices if not vertex.is_empty]
         if not vertices:
             return self
+        if not set(vertices) <= set(self.vertices()):
+            raise ValueError(
+                "chamfer_2d takes only Vertices of the face being chamfered: "
+                "select them all from that face as it is now"
+            )
 
         chamfered_wires: list[Wire] = []
         record = ShapeHistory()
         for wire in [self.outer_wire(), *self.inner_wires()]:
-            vertices_in_wire = [
-                vertex
-                for vertex in vertices
-                if any(
-                    wire_vertex.wrapped.IsSame(vertex.wrapped)
-                    for wire_vertex in wire.vertices()
-                )
-            ]
+            # Only a corner can be chamfered: where the edges join tangentially
+            # there is none, so that vertex is skipped as fillet_2d skips it
+            corners = wire.corners()
+            vertices_in_wire = [vertex for vertex in vertices if vertex in corners]
             if vertices_in_wire:
                 chamfered = wire.chamfer_2d(distance, distance2, vertices_in_wire, edge)
                 record.merge(chamfered._history)
@@ -2347,16 +2352,28 @@ class Face(Mixin2D[TopoDS_Face]):
     def fillet_2d(self, radius: float, vertices: Iterable[Vertex]) -> Face:
         """Apply 2D fillet to a face
 
+        A vertex of the face where the two edges meet tangentially has no
+        corner to round and is skipped.
+
         Args:
-          radius: float:
-          vertices: Iterable[Vertex]:
+            radius (float): fillet radius
+            vertices (Iterable[Vertex]): vertices to fillet
+
+        Raises:
+            ValueError: a vertex is not a vertex of this face
 
         Returns:
+            Face: face with filleted corner(s)
 
         """
         vertices = [vertex for vertex in vertices if not vertex.is_empty]
         if not vertices:
             return self
+        if not set(vertices) <= set(self.vertices()):
+            raise ValueError(
+                "fillet_2d takes only Vertices of the face being filleted: "
+                "select them all from that face as it is now"
+            )
 
         outer_wire = self.outer_wire()
         inner_wires = self.inner_wires()

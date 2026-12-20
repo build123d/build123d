@@ -386,7 +386,9 @@ def chamfer(
     Raises:
         ValueError: no objects provided
         ValueError: objects must be Edges
+        ValueError: Edges must be part of the shape being chamfered
         ValueError: objects must be Vertices
+        ValueError: Vertices must be part of the shape being chamfered
         ValueError: Only one of length2 or angle should be provided
         ValueError: reference can only be used in conjunction with length2 or angle
     """
@@ -476,6 +478,11 @@ def chamfer(
         )
         if not all([isinstance(obj, Vertex) for obj in object_list]):
             raise ValueError("2D chamfer operation takes only Vertices")
+        if not set(object_list) <= set(target.vertices()):
+            raise ValueError(
+                "2D chamfer operation takes only Vertices of the shape being "
+                "chamfered: select them all from that shape as it is now"
+            )
         new_faces = []
         for face in target.faces():
             vertices_in_face = [v for v in face.vertices() if v in object_list]
@@ -547,7 +554,9 @@ def fillet(
     Raises:
         ValueError: no objects provided
         ValueError: objects must be Edges
+        ValueError: Edges must be part of the shape being filleted
         ValueError: objects must be Vertices
+        ValueError: Vertices must be part of the shape being filleted
         ValueError: nothing to fillet
     """
     context: Builder | None = Builder._get_context("fillet")
@@ -619,6 +628,11 @@ def fillet(
 
         if not all([isinstance(obj, Vertex) for obj in object_list]):
             raise ValueError("2D fillet operation takes only Vertices")
+        if not set(object_list) <= set(target.vertices()):
+            raise ValueError(
+                "2D fillet operation takes only Vertices of the shape being "
+                "filleted: select them all from that shape as it is now"
+            )
         new_faces = []
         for face in target.faces():
             vertices_in_face = [v for v in face.vertices() if v in list(object_list)]

@@ -53,7 +53,7 @@ Along Wire
 Vertices selected from an edge or wire might have a useful ordering when created from
 a single object, but when created from multiple objects, the ordering is not useful. For
 example, when applying incrementing fillet radii to a list of vertices from the face,
-the order is random.
+the order is not guaranteed.
 
 .. dropdown:: Setup
 
@@ -63,7 +63,7 @@ the order is random.
 
 .. literalinclude:: /how_to/topology_selection/sort_along_wire.py
     :language: build123d
-    :lines: 14-15
+    :lines: 14-17
 
 .. figure:: /how_to/assets/topology_selection/sort_not_along_wire.png
     :align: center
@@ -75,7 +75,7 @@ radii now increase in order.
 
 .. literalinclude:: /how_to/topology_selection/sort_along_wire.py
     :language: build123d
-    :lines: 26-28
+    :lines: 28-31
 
 .. figure:: /how_to/assets/topology_selection/sort_along_wire.png
     :align: center

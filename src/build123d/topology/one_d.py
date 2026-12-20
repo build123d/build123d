@@ -353,15 +353,21 @@ def _wire_fillet_corner_is_tangent_continuous(corner: _WireFilletCorner) -> bool
     )
     sample_length = max(sample_length, TOLERANCE * 100)
 
+    # Sample each edge just along from the corner. position_at measures from
+    # the edge's start in its own direction, so that is the end to compare with
+    # the corner: the kernel's first vertex is the other end of a reversed edge.
+    corner_point = Vector(corner.vertex)
     reflected_points = []
     for edge in corner.connected_edges:
-        if TopExp.FirstVertex_s(edge.wrapped).IsSame(corner.vertex.wrapped):
+        if (edge.position_at(0) - corner_point).length <= (
+            edge.position_at(1) - corner_point
+        ).length:
             sample_point = edge.position_at(sample_length, PositionMode.LENGTH)
         else:
             sample_point = edge.position_at(
                 edge.length - sample_length, PositionMode.LENGTH
             )
-        reflected_points.append(Vector(corner.vertex) * 2 - Vector(sample_point))
+        reflected_points.append(corner_point * 2 - Vector(sample_point))
 
     return min(
         corner.connected_edges[1].distance_to(reflected_points[0]),
@@ -570,6 +576,13 @@ def _fillet_wire_corner(
     wire: Wire, vertex: Vertex, radius: float, *, original_vertex: Vertex | None = None
 ) -> Wire:
     """Fillet a single planar wire corner with the available 2D fillet solvers."""
+
+    # A vertex on one edge only is an end of an open wire, or the seam of a
+    # closed edge. Unless that edge meets itself at an angle there, there is no
+    # corner to fillet
+    edges_here = wire.edges().filter_by(lambda edge: vertex in edge.vertices())
+    if len(edges_here) == 1 and vertex not in wire.corners():
+        return wire
 
     corner = _analyze_wire_fillet_corner(wire, vertex, original_vertex=original_vertex)
     if _wire_fillet_corner_is_tangent_continuous(corner):
@@ -4865,6 +4878,9 @@ class Wire(Mixin1D[TopoDS_Wire]):
 
         Apply 2D chamfer to a wire
 
+        Only a corner can be chamfered. A vertex of the wire where the two edges
+        join tangentially, or an end of an open wire, is skipped.
+
         Args:
             distance (float): chamfer length
             distance2 (float): chamfer length
@@ -4872,11 +4888,26 @@ class Wire(Mixin1D[TopoDS_Wire]):
             edge (Edge): identifies the side where length is measured. The vertices must be
                 part of the edge
 
+        Raises:
+            ValueError: empty wire
+            ValueError: a vertex is not a vertex of this wire
+
         Returns:
             Wire: chamfered wire
         """
         if self.is_empty:
             raise ValueError("Can't chamfer empty wire")
+
+        vertices = [vertex for vertex in vertices if vertex]
+        if not set(vertices) <= set(self.vertices()):
+            raise ValueError(
+                "chamfer_2d takes only Vertices of the wire being chamfered: "
+                "select them all from that wire as it is now"
+            )
+        corners = self.corners()
+        vertices = [vertex for vertex in vertices if vertex in corners]
+        if not vertices:
+            return self
 
         reference_edge = edge
 
@@ -4892,8 +4923,6 @@ class Wire(Mixin1D[TopoDS_Wire]):
         )
 
         for v in vertices:
-            if not v:
-                continue
             edge_list = vertex_edge_map.FindFromKey(v.wrapped)
 
             # Only the two ends are wanted, so take them directly
@@ -5002,13 +5031,17 @@ class Wire(Mixin1D[TopoDS_Wire]):
 
         Apply 2D fillet to a wire
 
+        Only a corner can be filleted. A vertex where the two edges join
+        tangentially, or an end of an open wire, is skipped.
+
         Args:
-            radius (float):
+            radius (float): fillet radius
             vertices (Iterable[Vertex]): vertices to fillet
 
         Raises:
             RuntimeError: Internal error
             ValueError: empty wire
+            ValueError: a vertex is not at a vertex of this wire
 
         Returns:
             Wire: filleted wire

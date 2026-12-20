@@ -989,6 +989,76 @@ class TestWireValidation(unittest.TestCase):
                     1, 1, [self.wire.vertices()[0]], self.wire.edges()[0]
                 )
 
+    def test_chamfer_2d_takes_only_vertices_of_the_wire(self):
+        """A vertex of another wire is refused, even one at the same place"""
+        square = Wire.make_rect(10, 10)
+        twin = Wire.make_rect(10, 10)
+        mixed = list(square.vertices()[:1]) + list(twin.vertices()[:1])
+        with self.assertRaisesRegex(ValueError, "Vertices of the wire"):
+            square.chamfer_2d(1, 1, mixed)
+
+    def test_chamfer_2d_skips_what_is_not_a_corner(self):
+        """Tangent joins and the ends of an open wire have no corner to chamfer"""
+        rect = Rectangle(20, 10)
+        outline = fillet(rect.vertices().group_by(Axis.X)[-1], 3).face().outer_wire()
+        sharp = outline.vertices().group_by(Axis.X)[0]
+        tangent = [v for v in outline.vertices() if v not in sharp]
+        self.assertEqual((len(sharp), len(tangent)), (2, 4))
+        self.assertIs(outline.chamfer_2d(2, 2, tangent), outline)
+        self.assertIs(outline.chamfer_2d(2, 2, []), outline)
+        self.assertAlmostEqual(
+            outline.chamfer_2d(2, 2, outline.vertices()).length,
+            outline.length - 2 * (4 - 2 * math.sqrt(2)),
+            5,
+        )
+
+        seam = Circle(5).face().outer_wire()
+        self.assertIs(seam.chamfer_2d(1, 1, seam.vertices()), seam)
+
+        path = Polyline((0, 0), (10, 0), (10, 10), (0, 10)).wire()
+        ends = path.vertices().group_by(Axis.X)[0]
+        self.assertEqual(len(ends), 2)
+        self.assertIs(path.chamfer_2d(2, 2, ends), path)
+        self.assertAlmostEqual(
+            path.chamfer_2d(2, 2, path.vertices()).length,
+            30 - 2 * (4 - 2 * math.sqrt(2)),
+            5,
+        )
+
+    def test_fillet_2d_skips_the_ends_of_an_open_wire(self):
+        """An end of an open wire has no corner, so every vertex can be given"""
+        path = Polyline((0, 0), (10, 0), (10, 10), (0, 10)).wire()
+        ends = path.vertices().group_by(Axis.X)[0]
+        self.assertEqual(len(ends), 2)
+        self.assertAlmostEqual(path.fillet_2d(2, ends).length, 30, 5)
+        self.assertAlmostEqual(
+            path.fillet_2d(2, path.vertices()).length, 30 - 2 * (4 - math.pi), 5
+        )
+
+    def test_fillet_2d_skips_a_tangent_seam(self):
+        """A closed edge that meets itself tangentially has no corner at its
+        seam; one that meets itself at an angle is still refused"""
+        seam = Circle(5).face().outer_wire()
+        self.assertAlmostEqual(
+            seam.fillet_2d(1, seam.vertices()).length, 10 * math.pi, 5
+        )
+
+        kinked = Wire(
+            [
+                Spline(
+                    (0, 0),
+                    (10, 5),
+                    (0, 10),
+                    (-10, 5),
+                    (0, 0),
+                    tangents=((1, 0), (0, -1)),
+                )
+            ]
+        )
+        self.assertEqual(len(kinked.corners()), 1)
+        with self.assertRaisesRegex(ValueError, "exactly two edges"):
+            kinked.fillet_2d(1, kinked.vertices())
+
     def test_fillet_2d_vertex_not_on_wire(self):
         with self.assertRaisesRegex(ValueError, "Could not find fillet vertex"):
             self.wire.fillet_2d(1, [Vertex(100, 100, 0)])
@@ -1004,12 +1074,23 @@ class TestWireValidation(unittest.TestCase):
         ):
             closed.fillet_2d(2.5, [corner])
 
-        opened = Wire.make_polygon(points, close=False)
-        end = opened.vertices().sort_by_distance((0, 0, 3))[0]
+        # a closed edge that meets itself at an angle: a corner on one edge
+        kinked = Wire(
+            [
+                Spline(
+                    (0, 0, 1),
+                    (10, 0, 6),
+                    (0, 0, 11),
+                    (-10, 0, 6),
+                    (0, 0, 1),
+                    tangents=((1, 0, 0), (0, 0, -1)),
+                )
+            ]
+        )
         with self.assertRaisesRegex(
-            ValueError, r"exactly two edges: Vertex\(0\.0, 0\.0, 3\.0\)"
+            ValueError, r"exactly two edges: Vertex\(0\.0, 0\.0, 1\.0\)"
         ):
-            opened.fillet_2d(0.2, [end])
+            kinked.fillet_2d(0.2, kinked.vertices())
 
     def test_param_at_point_no_extrema(self):
         extrema = MagicMock()

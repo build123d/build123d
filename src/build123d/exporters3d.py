@@ -377,6 +377,9 @@ def export_gltf(
     # up coordinate system
     # https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units
     original_location = to_export.location
+    # Relocating a shape takes the shapes it was selected from along; they are
+    # put back with the location so the caller's shape is left as it was given
+    original_path = to_export.topo_path
     to_export.location = Location((0, 0, 0), (1, 0, 0), -90) * original_location
 
     # Tessellate the object(s)
@@ -411,6 +414,7 @@ def export_gltf(
 
     # Reset original orientation
     to_export.location = original_location
+    to_export.topo_path = original_path
 
     if not status:
         return status

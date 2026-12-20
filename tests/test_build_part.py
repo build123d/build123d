@@ -291,6 +291,39 @@ class TestPartOperationDraft(unittest.TestCase):
         with self.assertRaises(DraftAngleError):
             draft(self.bottom_face, self.neutral_plane, 10)
 
+    def test_only_faces(self):
+        with self.assertRaisesRegex(ValueError, "takes only Faces"):
+            draft(self.box.edges()[0], self.neutral_plane, 5)
+
+    def test_faces_must_be_part_of_the_target(self):
+        """Faces selected before the part was rebuilt are no longer its faces"""
+        with SkipClean():
+            split = Box(10, 10, 5, align=(Align.CENTER, Align.CENTER, Align.MAX)) + Box(
+                10, 10, 5, align=(Align.CENTER, Align.CENTER, Align.MIN)
+            )
+        stale = split.faces().filter_by(Axis.Z, reverse=True)
+        self.assertEqual(len(stale), 8)
+        split.clean()  # in place: the seam goes, and every face is rebuilt
+        with self.assertRaisesRegex(ValueError, "Faces of the shape being drafted"):
+            draft(stale, Plane.XY.offset(-5), 5)
+        # selected from the part as it is now, they are drafted
+        fresh = split.faces().filter_by(Axis.Z, reverse=True)
+        self.assertEqual(len(fresh), 4)
+        self.assertLess(draft(fresh, Plane.XY.offset(-5), 5).volume, split.volume)
+
+    def test_builder_drafts_its_own_part(self):
+        """In a builder the part being built is drafted, whatever the faces
+        were selected from"""
+        with BuildPart() as builder:
+            Box(10, 10, 10)
+            with self.assertRaisesRegex(ValueError, "Faces of the shape being drafted"):
+                draft(self.sides, self.neutral_plane, 5)
+        self.assertAlmostEqual(builder.part.volume, 1000, 5)
+
+        with self.assertRaisesRegex(ValueError, "Nothing to draft"):
+            with BuildPart():
+                draft(self.sides, self.neutral_plane, 5)
+
     @patch("build123d.topology.three_d.BRepOffsetAPI_DraftAngle")
     def test_draftangleerror_from_solid_draft(self, mock_draft_angle):
         """Simulate a failure in AddDone and catch DraftAngleError"""

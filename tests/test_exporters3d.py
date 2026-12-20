@@ -448,6 +448,17 @@ class TestExportGltf(DirectApiTestCase):
                     5,
                 )
 
+    def test_export_gltf_leaves_selection_as_given(self):
+        """The export turns the shape and turns it back, which must not change
+        what the shape says it was selected from"""
+        assembly = Compound(children=[Box(1, 1, 1), Pos(X=5) * Box(1, 1, 1)])
+        solid = assembly.solids()[0]
+        path = solid.topo_path
+        self.assertTrue(export_gltf(solid, self.tmp_path / "selected.gltf"))
+        self.assertIs(solid.topo_path, path)
+        self.assertIs(solid.topo_parent, assembly)
+        self.assertEqual(len(solid.topo_parent.children), 2)
+
     # def test_export_gltf_error(self):
     #     box = Box(1, 1, 1).locate(Pos(-1, -2, -3))
     #     export_gltf(box, self.tmp_path / "box.gltf")

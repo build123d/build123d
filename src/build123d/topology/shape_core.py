@@ -724,8 +724,7 @@ class Shape(NodeMixin, Generic[TOPODS]):
     @location.setter
     def location(self, value: Location):
         """Set Shape's Location to value"""
-        if not self.is_empty:
-            self.wrapped.Location(value.wrapped)
+        self.locate(value)
 
     @property
     def matrix_of_inertia(self) -> list[list[float]]:
@@ -1326,7 +1325,9 @@ class Shape(NodeMixin, Generic[TOPODS]):
         with each other: the halves of a split hold one cut face between
         them, and so do their copies, so the copy counts the same vertices,
         edges and faces as the original. The record of how the shape was
-        made names the original's kernel sub-shapes and is left behind.
+        made names the original's kernel sub-shapes and is left behind, and
+        so is ``topo_path``: the copy's sub-shapes are new, so it is part of
+        none of the shapes the original was selected from.
         """
         # One kernel copy of every leaf at once, so that a sub-shape two
         # leaves share is copied once and stays shared between their copies
@@ -1351,11 +1352,11 @@ class Shape(NodeMixin, Generic[TOPODS]):
         """A copy of self around an already placed kernel shape
 
         The copy is the same class with the same attributes: label, colour,
-        material, provenance and whatever a subclass adds, all by reference
-        as a deep copy would carry them, and its own joints bound to it. It
-        holds ``wrapped`` rather than a copy of the geometry, so a shape can be
-        relocated without the kernel copying it, and it shares the record of
-        how the shape was made, which selection maps to the new place.
+        material and whatever a subclass adds, all by reference as a deep copy
+        would carry them, and its own joints bound to it. It holds ``wrapped``
+        rather than a copy of the geometry, so a shape can be relocated without
+        the kernel copying it, and it shares the record of how the shape was
+        made, which selection maps to the new place.
 
         The copy stands outside any assembly: it has no parent, as a new shape
         made from a member of an assembly is not itself a member. Children are
@@ -1363,14 +1364,60 @@ class Shape(NodeMixin, Generic[TOPODS]):
         assembly whose children share the originals' geometry. A joint
         connected to another joint of the assembly is connected to that
         joint's copy.
+
+        A copy at the same place keeps ``topo_path``, the shapes it was
+        selected from, by reference. A copy at another place takes them along
+        (see ``_relocate_path``), so what is selected from the copy is part of
+        the shape it names as its ``topo_parent``.
         """
-        return self._copied(
+        result = self._copied(
             lambda node: (
                 wrapped
                 if node is self
                 else node.wrapped.Located(node.wrapped.Location())
             )
         )
+        if self.topo_path and not self.is_empty:
+            result._relocate_path(relocation_between(self.wrapped, wrapped))
+        return result
+
+    def _relocate_path(self, relocation: TopLoc_Location) -> None:
+        """Take the shapes self was selected from along as self is relocated
+
+        ``topo_path`` names the shapes self was selected from, and they hold
+        self where it was. Once self is moved by ``relocation`` they no longer
+        do: an edge then selected from self would name a ``topo_parent`` it is
+        not an edge of, and ``fillet`` would be handed a shape that does not
+        contain it. Each step of the path is therefore replaced by that step
+        moved the same way: the same class with the same attributes by
+        reference, the same geometry at the new place, and its own joints
+        bound to it. It stands only for where self came from, so it has none
+        of an assembly's children. The shapes self was selected from are
+        untouched.
+        """
+        if not self.topo_path or relocation.IsIdentity():
+            return
+        steps: list[Shape] = []
+        for step in self.topo_path:
+            if step.is_empty:  # nothing is nothing wherever it is put
+                steps.append(step)
+                continue
+            cls = step.__class__
+            moved = cls.__new__(cls)
+            for key, value in step.__dict__.items():
+                if key not in (
+                    "_wrapped",
+                    "_NodeMixin__parent",
+                    "_NodeMixin__children",
+                ):
+                    moved.__dict__[key] = value
+            moved._wrapped = tcast(TOPODS, downcast(step.wrapped.Moved(relocation)))
+            moved.topo_path = tuple(steps)
+            if "joints" in step.__dict__:  # only the classes that can have joints
+                moved.joints = copy.deepcopy(step.joints, {id(step): moved})
+                JointDict._adopt(moved)
+            steps.append(moved)
+        self.topo_path = tuple(steps)
 
     def _transformed(self, transform: Callable[[TopoDS_Shape], TopoDS_Shape]) -> Self:
         """A copy of self with its geometry transformed in the kernel
@@ -1380,6 +1427,11 @@ class Shape(NodeMixin, Generic[TOPODS]):
         their own positions and its compound, rebuilt from them, sits at the
         origin. The record of how the shape was made is left behind, as the
         transformed sub-shapes are new.
+
+        So is ``topo_path``, as new sub-shapes are part of none of the shapes
+        self was selected from. A transform the kernel applies by relocating
+        the shape, as it does a rigid ``transform_shape``, shares self's
+        geometry as ``moved`` does, and takes those shapes along the same way.
         """
 
         def kernel_copy(node: Shape) -> TopoDS_Shape:
@@ -1393,7 +1445,11 @@ class Shape(NodeMixin, Generic[TOPODS]):
                 within = ancestor.wrapped.Location().Multiplied(within)
             return transform(node.wrapped.Moved(within))
 
-        return self._copied(kernel_copy, keep_history=False)
+        result = self._copied(kernel_copy, keep_history=False)
+        if self.topo_path and result.wrapped.IsPartner(self.wrapped):
+            result.topo_path = self.topo_path
+            result._relocate_path(relocation_between(self.wrapped, result.wrapped))
+        return result
 
     def _copied(
         self,
@@ -1424,8 +1480,9 @@ class Shape(NodeMixin, Generic[TOPODS]):
             deep (bool, optional): deep copy the attributes rather than share
                 them. Defaults to False.
             keep_history (bool, optional): share the record of how the shape
-                was made; dropped when the copy's sub-shapes are new ones the
-                record does not describe. Defaults to True.
+                was made and ``topo_path``, what it was selected from; both
+                are dropped when the copy's sub-shapes are new ones they do
+                not describe. Defaults to True.
         """
         if copies is None:
             copies = {}
@@ -1466,9 +1523,12 @@ class Shape(NodeMixin, Generic[TOPODS]):
                 value = {}  # bound to the copy once every node exists
             elif key in ("_history", "_history_at"):
                 value = value if keep_history else None
-            elif deep and key != "topo_path":
+            elif key == "topo_path":
                 # provenance points at shapes outside the copy, so it is
-                # carried by reference rather than duplicated with it
+                # carried by reference rather than duplicated with it; a copy
+                # whose sub-shapes are new is part of none of those shapes
+                value = value if keep_history else ()
+            elif deep:
                 value = copy.deepcopy(value, copies)
             result.__dict__[key] = value
         result._wrapped = tcast(TOPODS, downcast(kernel_copy(self)))
@@ -1770,6 +1830,10 @@ class Shape(NodeMixin, Generic[TOPODS]):
         common_attrs = attrs1 & attrs2
         common_attrs.discard("_history")  # says how self was made, not target
         common_attrs.discard("_history_at")
+        # says what self was selected from, not target: with it copied, the
+        # sub-shapes of an operation's result name the shape the operation's
+        # input came from as their topo_parent, and fillet() works on that
+        common_attrs.discard("topo_path")
         common_attrs.discard("_NodeMixin__parent")  # membership, not an attribute
         if exceptions is not None:
             common_attrs -= set(exceptions)
@@ -2186,7 +2250,10 @@ class Shape(NodeMixin, Generic[TOPODS]):
 
         """
         if not self.is_empty:  # nothing is nothing wherever it is put
+            was_at = self.wrapped.Location()
             self.wrapped.Location(loc.wrapped)
+            # the shapes self was selected from go where self goes
+            self._relocate_path(loc.wrapped.Multiplied(was_at.Inverted()))
 
         return self
 
@@ -2259,6 +2326,8 @@ class Shape(NodeMixin, Generic[TOPODS]):
         """
         if not self.is_empty:  # nothing is nothing wherever it is put
             self.wrapped.Move(loc.wrapped)
+            # the shapes self was selected from go where self goes
+            self._relocate_path(loc.wrapped)
 
         return self
 

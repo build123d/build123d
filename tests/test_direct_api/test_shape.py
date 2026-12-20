@@ -803,7 +803,8 @@ class TestShape(unittest.TestCase):
         self.assertEqual(blank.label, "box")
         self.assertTrue(all(c1 == c2 for c1, c2 in zip(blank.color, Color("Red"))))
         self.assertTrue(all(c1 == c2 for c1, c2 in zip(blank.children, box.children)))
-        self.assertEqual(blank.topo_parent, box2)
+        # where box was selected from says nothing about blank
+        self.assertIsNone(blank.topo_parent)
 
         RigidJoint("box_joint", to_part=box, joint_location=Location())
 
@@ -817,6 +818,92 @@ class TestShape(unittest.TestCase):
 
         self.assertIs(box.joints["box_joint"].parent, box)
         self.assertIs(blank_with_joints.joints["box_joint"].parent, blank_with_joints)
+
+    def test_relocation_takes_topo_path_along(self):
+        """A shape selected from another and then moved is no longer part of
+        it, so the shapes it names as where it came from go with it"""
+        part = Box(1, 1, 1)
+        part.label = "bracket"
+        RigidJoint("mount", to_part=part, joint_location=Location((0, 0, 0.5)))
+        solid = part.solid()
+        there = Pos(X=3)
+        in_place = part.solid()
+        in_place.position = (3, 0, 0)  # by way of the location setter
+
+        for moved in (
+            solid.moved(there),
+            solid.located(there),
+            there * solid,
+            part.solid().move(there),
+            part.solid().locate(there),
+            in_place,
+        ):
+            parent = moved.topo_parent
+            self.assertIsNot(parent, part)
+            self.assertIsInstance(parent, Box)
+            self.assertEqual(parent.label, "bracket")
+            self.assertAlmostEqual((parent.center() - moved.center()).length, 0, 5)
+            # what is selected from the moved shape is part of its parent
+            self.assertIn(moved, parent.solids())
+            self.assertTrue(set(moved.edges()) <= set(parent.edges()))
+            # the parent's joints are its own, and went with it
+            self.assertIs(parent.joints["mount"].parent, parent)
+            joint_at = parent.joints["mount"].location.position
+            above_centre = joint_at - moved.center()
+            self.assertAlmostEqual((above_centre - Vector(0, 0, 0.5)).length, 0, 5)
+
+        # the shape it was selected from is untouched
+        self.assertAlmostEqual(part.center().X, 0, 5)
+        self.assertIs(part.joints["mount"].parent, part)
+        self.assertIs(solid.topo_parent, part)
+        # and a copy at the same place is still part of it
+        self.assertIs(copy.copy(solid).topo_parent, part)
+
+        # every step of a longer path goes, each naming the steps before it
+        edge = part.faces().sort_by(Axis.Z)[-1].edges()[0].moved(there)
+        self.assertEqual(len(edge.topo_path), 2)
+        self.assertIn(edge, edge.topo_owner.edges())
+        self.assertIs(edge.topo_owner.topo_parent, edge.topo_parent)
+
+        # an assembly stands in as its geometry alone, without its children
+        assembly = Compound(children=[Box(1, 1, 1), Pos(X=5) * Box(1, 1, 1)])
+        face = assembly.faces()[0].moved(Pos(Y=10))
+        self.assertEqual(len(face.topo_parent.children), 0)
+        self.assertEqual(len(face.topo_parent.solids()), 2)
+        self.assertIn(face, face.topo_parent.faces())
+        self.assertEqual(len(assembly.children), 2)
+
+        # nothing is nothing wherever it is put
+        nothing = Solid()
+        edge = part.edges()[0]
+        edge.topo_parent = nothing
+        self.assertIs(edge.moved(there).topo_parent, nothing)
+
+    def test_copy_with_new_geometry_has_no_topo_path(self):
+        """The sub-shapes of a mirrored, scaled or deep copied shape are new,
+        so the copy is part of none of the shapes the original was selected
+        from; a transform that only relocates the shape takes them along"""
+        part = Box(1, 1, 1)
+        solid = part.solid()
+        shift = Matrix([[1, 0, 0, 3], [0, 1, 0, 0], [0, 0, 1, 0]])
+
+        for remade in (
+            solid.mirror(Plane.YZ),
+            solid.scale(2),
+            solid.transform_geometry(shift),
+            solid.rotate(Axis.Z, 30, transform=True),
+            solid.translate((3, 0, 0), transform=True),
+            copy.deepcopy(solid),
+        ):
+            self.assertEqual(remade.topo_path, ())
+            # what is selected from it is selected from it alone
+            self.assertIs(remade.edges()[0].topo_parent, remade)
+        self.assertIs(solid.topo_parent, part)
+
+        relocated = solid.transform_shape(shift)
+        self.assertIsNot(relocated.topo_parent, part)
+        self.assertIsInstance(relocated.topo_parent, Box)
+        self.assertTrue(set(relocated.edges()) <= set(relocated.topo_parent.edges()))
 
     def test_empty_shape(self):
         empty = Solid()

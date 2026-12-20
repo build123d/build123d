@@ -275,6 +275,22 @@ class TestMixin3D(unittest.TestCase):
         face = box.faces().sort_by(Axis.Z)[0]
         self.assertRaises(ValueError, box.chamfer, 0.1, None, edge, face=face)
 
+    def test_edges_must_be_part_of_the_shape(self):
+        """The kernel rounds the edges it finds and skips the rest, and raises
+        an error of its own from a chamfer, so foreign edges are refused"""
+        box = Solid.make_box(10, 10, 10)
+        other = Solid.make_box(10, 10, 10).moved(Pos(X=20))
+        own = box.edges().filter_by(Axis.Z)
+        mixed = own[:1] + other.edges().filter_by(Axis.Z)[:3]
+
+        with self.assertRaisesRegex(ValueError, "Edges of the shape being filleted"):
+            box.fillet(1, mixed)
+        with self.assertRaisesRegex(ValueError, "Edges of the shape being chamfered"):
+            box.chamfer(1, None, mixed)
+        # an iterable that can be read only once is still accepted
+        self.assertLess(box.fillet(1, iter(own)).volume, box.volume)
+        self.assertLess(box.chamfer(1, None, iter(own)).volume, box.volume)
+
     @patch.object(Shape, "is_valid", new_callable=PropertyMock, return_value=False)
     def test_chamfer_invalid_shape_raises_error(self, mock_is_valid):
         box = Solid.make_box(1, 1, 1)
