@@ -292,6 +292,62 @@ class TestMixin3D(unittest.TestCase):
         # Verify is_valid was called
         mock_is_valid.assert_called_once()
 
+    def test_hollow_walls_as_thick_as_a_fillet_radius(self):
+        # The offset of each fillet shrinks to nothing, and the kernel returns
+        # the six sides of the cavity without joining them into a shell
+        block = Box(60, 40, 25)
+        rounded = block.solid().fillet(5, block.edges())
+        hollowed = rounded.hollow(None, -5)
+        self.assertTrue(hollowed.is_valid)
+        self.assertEqual(len(hollowed.shells()), 2)
+        self.assertAlmostEqual(hollowed.volume, rounded.volume - 50 * 30 * 15, 5)
+
+    def test_offset_3d_as_deep_as_a_fillet_radius(self):
+        block = Box(60, 40, 25)
+        rounded = block.solid().fillet(5, block.edges())
+        shrunk = rounded.offset_3d(None, -5)
+        self.assertIsInstance(shrunk, Solid)
+        self.assertTrue(shrunk.is_valid)
+        self.assertAlmostEqual(shrunk.volume, 50 * 30 * 15, 5)
+
+    def test_hollow_offset_3d_refuse_offset_faces_that_do_not_close(self):
+        block = Box(60, 40, 25)
+        rounded = block.solid().fillet(5, block.edges())
+        with self.assertRaisesRegex(RuntimeError, "hollow Error"):
+            rounded.hollow(None, -5.01, kind=Kind.INTERSECTION)
+        with self.assertRaisesRegex(RuntimeError, "offset Error"):
+            rounded.offset_3d(None, -5.01, kind=Kind.INTERSECTION)
+
+    def test_hollow_passes_on_what_the_kernel_raises(self):
+        box = Solid.make_box(1, 1, 1)
+        with patch.object(Solid, "offset_3d", side_effect=Standard_Failure("kernel")):
+            with self.assertRaisesRegex(Standard_Failure, "kernel"):
+                box.hollow([], -0.1)
+
+    def test_hollow_with_faces_removed_is_offset_3d(self):
+        block = Solid.make_box(60, 40, 25)
+        top = block.faces().sort_by(Axis.Z)[-1]
+        for thickness in (-3, 3):
+            with self.subTest(thickness=thickness):
+                hollowed = block.hollow([top], thickness)
+                shelled = block.offset_3d([top], thickness)
+                self.assertAlmostEqual(hollowed.volume, shelled.volume, 5)
+                self.assertEqual(len(hollowed.faces()), len(shelled.faces()))
+                self.assertEqual(
+                    hollowed.wrapped.Orientation(), shelled.wrapped.Orientation()
+                )
+
+    def test_hollow_whose_cavity_is_in_two_pieces(self):
+        # A hole through the block leaves too little room around it for one
+        # cavity: the offset is two bodies, and both become cavities
+        drilled = (Box(60, 40, 25) - Cylinder(6, 60)).solid()
+        hollowed = drilled.hollow(None, -8)
+        cavities = drilled.offset_3d(None, -8)
+        self.assertEqual(len(cavities.solids()), 2)
+        self.assertTrue(hollowed.is_valid)
+        self.assertEqual(len(hollowed.shells()), 3)
+        self.assertAlmostEqual(hollowed.volume, drilled.volume - cavities.volume, 5)
+
     def test_hollow(self):
         shell_box = Solid.make_box(1, 1, 1).hollow([], thickness=-0.1)
         self.assertAlmostEqual(shell_box.volume, 1 - 0.8**3, 5)

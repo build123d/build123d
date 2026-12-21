@@ -502,7 +502,10 @@ class Mixin3D(Shape[TOPODS]):
     ) -> Solid:
         """Hollow
 
-        Return the outer shelled solid of self.
+        Return the outer shelled solid of self. The offset is made by
+        :meth:`offset_3d`. With faces removed the result is the same; with none,
+        the offset becomes a sealed cavity inside the solid (or, outwards, a
+        skin around it) where :meth:`offset_3d` returns the offset body alone.
 
         Args:
             faces (Optional[Iterable[Face]]): faces to be removed,
@@ -520,58 +523,34 @@ class Mixin3D(Shape[TOPODS]):
             Solid: A hollow solid.
         """
         faces = list(faces) if faces else []
-        if kind == Kind.TANGENT:
-            raise ValueError("Kind.TANGENT not supported")
-
-        kind_dict = {
-            Kind.ARC: GeomAbs_JoinType.GeomAbs_Arc,
-            Kind.INTERSECTION: GeomAbs_JoinType.GeomAbs_Intersection,
-        }
-
-        occ_faces_list = NCollection_List[TopoDS_Shape]()
-        for face in faces:
-            occ_faces_list.Append(face.wrapped)
-
-        shell_builder = BRepOffsetAPI_MakeThickSolid()
-        shell_builder.MakeThickSolidByJoin(
-            self.wrapped,
-            occ_faces_list,
-            thickness,
-            tolerance,
-            Intersection=True,
-            Join=kind_dict[kind],
-        )
-        shell_builder.Build()
-        shell_shape = shell_builder.Shape()
-        # The kernel can report success and still hand back a null shape, and
-        # any method on a null shape is a segfault
-        if shell_shape.IsNull():
+        # The offset itself is offset_3d's work: this method differs only in
+        # what it makes of a solid with no face removed
+        try:
+            offset_solid = self.offset_3d(faces, thickness, tolerance, kind)
+        except RuntimeError as err:
+            if "offset Error" not in str(err):
+                raise  # the kernel's own exceptions are RuntimeErrors too
             raise RuntimeError(
-                "hollow Error, an alternative kind may resolve this error"
-                + offset_failure_reason(shell_builder.MakeOffset())
-            )
-
+                str(err).replace("offset Error", "hollow Error")
+            ) from err
         if faces:
-            return_value = self.__class__.cast(shell_shape)
+            return offset_solid
 
-        else:  # if no faces provided a watertight solid will be constructed
-            shell1 = self.__class__.cast(shell_shape).shells()[0].wrapped
-            shell2 = self.shells()[0].wrapped  # pylint: disable=no-member
+        # With no face removed the offset is a body inside this one, or around
+        # it: the skin of the outer one and the shells of the inner one bound
+        # a watertight solid
+        own_shell = self.shells()[0]  # pylint: disable=no-member
+        offset_shells = list(offset_solid.shells())
+        if thickness > 0:
+            shells = [*offset_shells, own_shell]
+        else:
+            shells = [own_shell, *offset_shells]
+        solid_builder = BRepBuilderAPI_MakeSolid(shells[0].wrapped)
+        for shell in shells[1:]:
+            solid_builder.Add(shell.wrapped)
 
-            # s1 can be outer or inner shell depending on the thickness sign
-            if thickness > 0:
-                sol = BRepBuilderAPI_MakeSolid(shell1, shell2)
-            else:
-                sol = BRepBuilderAPI_MakeSolid(shell2, shell1)
-
-            # fix needed for the orientations
-            return_value = self.__class__.cast(sol.Shape()).fix()
-
-        if self._thick_solid_failed(shell_builder, thickness, faces, return_value):
-            raise RuntimeError(
-                "hollow Error, an alternative kind may resolve this error"
-            )
-
+        # fix needed for the orientations
+        return_value = self.__class__.cast(solid_builder.Shape()).fix()
         self.copy_attributes_to(return_value, ["wrapped", "_NodeMixin__children"])
         return return_value
 
@@ -839,6 +818,19 @@ class Mixin3D(Shape[TOPODS]):
             offset_occt_solid = _forward_solid(TopoDS.Solid(offset_occt_solid))
         offset_solid = self.__class__.cast(offset_occt_solid)
         assert not offset_solid.is_empty
+
+        if not openings and not offset_solid.is_manifold:
+            # Where the offset of a face shrinks to nothing, as that of a
+            # fillet does when the offset is as deep as its radius, the kernel
+            # can return the faces around it without joining them
+            sewn = [Shell(group) for group in Face.sew_faces(offset_solid.faces())]
+            if len(sewn) != 1 or not sewn[0].is_manifold:
+                raise RuntimeError(
+                    "offset Error, an alternative kind may resolve this error"
+                )
+            offset_solid = self.__class__.cast(
+                BRepBuilderAPI_MakeSolid(sewn[0].wrapped).Solid()
+            )
 
         # The Solid can be inverted, if so reverse
         if offset_solid.volume < 0:
