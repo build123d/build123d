@@ -17,6 +17,11 @@ import sys
 import tempfile
 import unittest
 
+import pytest
+
+# Left out of the default run; select with "pytest -m docs"
+pytestmark = pytest.mark.docs
+
 _docs_dir = Path(os.path.abspath(os.path.dirname(__file__))).parent / "docs"
 
 _MOCK_OCP_VSCODE_CONTENTS = """

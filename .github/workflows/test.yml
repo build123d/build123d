@@ -32,5 +32,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           optional-dependencies: "development"
       - name: test
+        # "-o addopts=" clears the default marker selection in pyproject.toml,
+        # so that every group runs: core, examples, docs and the benchmarks
+        # (as plain tests)
         run: |
-          python -m pytest -n auto --benchmark-disable
+          python -m pytest -n auto --benchmark-disable -o addopts=
