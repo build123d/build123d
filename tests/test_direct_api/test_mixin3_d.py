@@ -36,7 +36,7 @@ import nanocct.TopoDS as TopoDS
 
 from build123d.build_enums import CenterOf, GeomType, Kind
 from build123d.build_part import BuildPart
-from build123d.geometry import Axis, Plane, Pos
+from build123d.geometry import Axis, Plane, Pos, Rot
 from build123d.objects_part import Box, Cylinder
 from build123d.objects_sketch import RectangleRounded
 from build123d.operations_generic import fillet
@@ -309,6 +309,25 @@ class TestMixin3D(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             Solid.make_box(1, 1, 1).hollow([], thickness=0.1, kind=Kind.TANGENT)
+
+    def test_offset_3d_of_a_placed_solid(self):
+        # The kernel refuses a solid that has a pole and has been placed
+        # somewhere, so the offset is made where the solid was made
+        place = Pos(50, -20, 10) * Rot(10, 20, 30)
+        ball = Solid.make_sphere(15)
+        shrunk = (place * ball).offset_3d(None, -3)
+        self.assertTrue(shrunk.is_valid)
+        self.assertAlmostEqual(shrunk.volume, ball.offset_3d(None, -3).volume, 5)
+        self.assertAlmostEqual((shrunk.center() - (50, -20, 10)).length, 0, 5)
+
+        block = Solid.make_box(60, 40, 25)
+        rounded = block.fillet(5, block.edges())
+        top = rounded.faces().sort_by(Axis.Z)[-1]
+        as_made = rounded.offset_3d([top], -3).moved(place)
+        placed = (place * rounded).offset_3d([place * top], -3)
+        self.assertAlmostEqual(placed.volume, as_made.volume, 5)
+        self.assertAlmostEqual((placed.center() - as_made.center()).length, 0, 5)
+        self.assertEqual(len(placed.faces()), len(as_made.faces()))
 
     def test_is_inside(self):
         self.assertTrue(Solid.make_box(1, 1, 1).is_inside((0.5, 0.5, 0.5)))

@@ -99,6 +99,7 @@ from nanocct.ShapeFix import ShapeFix_Solid
 from nanocct.Standard import Standard_Failure, Standard_TypeMismatch
 from nanocct.StdFail import StdFail_NotDone
 from nanocct.TopExp import TopExp, TopExp_Explorer
+from nanocct.TopLoc import TopLoc_Location
 from nanocct.TopoDS import (
     TopoDS_Compound,
     TopoDS_Edge,
@@ -804,13 +805,21 @@ class Mixin3D(Shape[TOPODS]):
             Kind.TANGENT: GeomAbs_JoinType.GeomAbs_Tangent,
         }
 
+        # The kernel checks its input by comparing the poles of each face, taken
+        # where the solid is, with its surfaces, taken where they were made. A
+        # solid with a pole (a sphere, the apex of a cone, the corner where
+        # three fillets meet) that has been placed somewhere is refused, so the
+        # offset is made where the solid was made and then put where it is
+        placement = self.wrapped.Location()
+        home = self.__class__.cast(self.wrapped.Located(TopLoc_Location()))
+
         occ_faces_list = NCollection_List[TopoDS_Shape]()
         for face in openings:
-            occ_faces_list.Append(face.wrapped)
+            occ_faces_list.Append(face.wrapped.Moved(placement.Inverted()))
 
         offset_builder = BRepOffsetAPI_MakeThickSolid()
         offset_builder.MakeThickSolidByJoin(
-            self.wrapped,
+            home.wrapped,
             occ_faces_list,
             thickness,
             tolerance,
@@ -846,11 +855,12 @@ class Mixin3D(Shape[TOPODS]):
 
         # OCCT can report IsDone() while silently closing openings back up and
         # returning an unshelled copy of the input solid (#1624)
-        if self._thick_solid_failed(offset_builder, thickness, openings, offset_solid):
+        if home._thick_solid_failed(offset_builder, thickness, openings, offset_solid):
             raise RuntimeError(
                 "offset Error, an alternative kind may resolve this error"
             )
 
+        offset_solid.move(Location(placement))
         self.copy_attributes_to(offset_solid, ["wrapped", "_NodeMixin__children"])
         return offset_solid
 
