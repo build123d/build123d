@@ -927,6 +927,11 @@ class ExportSVG(Export2D):
         dot_length (DotLength |  float, optional): The width of rendered dots in a
             Can be either a DotLength enum or a float value in tenths of an inch.
             Defaults to DotLength.INKSCAPE_COMPAT.
+        view_box (tuple[float, float, float, float] | None, optional): Explicit
+            ``(min_x, min_y, width, height)`` sheet area in model coordinates (Y up).
+            When provided, the exported ``width``, ``height``, and ``viewBox`` come
+            directly from it, ignoring ``margin`` and ``fit_to_stroke``, and empty
+            drawings can be exported. Defaults to None.
 
     Example:
 
@@ -938,7 +943,7 @@ class ExportSVG(Export2D):
             exporter.write("output.svg")
 
     Raises:
-        ValueError: Invalid unit.
+        ValueError: Invalid unit or invalid view_box.
 
     """
 
@@ -1053,18 +1058,29 @@ class ExportSVG(Export2D):
         line_weight: float = Export2D.DEFAULT_LINE_WEIGHT,  # in millimeters
         line_type: LineType = Export2D.DEFAULT_LINE_TYPE,
         dot_length: DotLength | float = DotLength.INKSCAPE_COMPAT,
+        view_box: tuple[float, float, float, float] | None = None,
     ):
         if unit not in ExportSVG._UNIT_STRING:
             raise ValueError(
                 "Invalid unit.  Supported units are "
                 f"{', '.join(ExportSVG._UNIT_STRING.values())}."
             )
+        if view_box is not None:
+            if len(view_box) != 4:
+                raise ValueError(
+                    "view_box must be a 4-tuple of (min_x, min_y, width, height)."
+                )
+            min_x, min_y, vb_width, vb_height = view_box
+            if vb_width <= 0 or vb_height <= 0:
+                raise ValueError("view_box width and height must be positive.")
+            view_box = (min_x, min_y, vb_width, vb_height)
         self.unit = unit
         self.scale = scale
         self.margin = margin
         self.fit_to_stroke = fit_to_stroke
         self.precision = precision
         self.dot_length = dot_length
+        self.view_box = view_box
         self._non_planar_point_count = 0
         self._layers: dict[str, ExportSVG._Layer] = {}
         self._bounds: BoundBox | None = None
@@ -1619,18 +1635,25 @@ class ExportSVG(Export2D):
             path (PathLike | str | bytes | BytesIO): The file path where the
                 SVG data will be written.
         """
-        bb = self._bounds
-        if bb is None:
-            raise ValueError("No shapes to export.")
-        doc_margin = self.margin
-        if self.fit_to_stroke:
-            max_line_weight = max(l.line_weight for l in self._layers.values())
-            doc_margin += max_line_weight / 2
-        view_margin = doc_margin / self.scale
-        view_left = round(+bb.min.X - view_margin, self.precision)
-        view_top = round(-bb.max.Y - view_margin, self.precision)
-        view_width = round(bb.size.X + 2 * view_margin, self.precision)
-        view_height = round(bb.size.Y + 2 * view_margin, self.precision)
+        if self.view_box is not None:
+            min_x, min_y, raw_width, raw_height = self.view_box
+            view_left = round(min_x, self.precision)
+            view_top = round(-(min_y + raw_height), self.precision)
+            view_width = round(raw_width, self.precision)
+            view_height = round(raw_height, self.precision)
+        else:
+            bb = self._bounds
+            if bb is None:
+                raise ValueError("No shapes to export.")
+            doc_margin = self.margin
+            if self.fit_to_stroke:
+                max_line_weight = max(l.line_weight for l in self._layers.values())
+                doc_margin += max_line_weight / 2
+            view_margin = doc_margin / self.scale
+            view_left = round(+bb.min.X - view_margin, self.precision)
+            view_top = round(-bb.max.Y - view_margin, self.precision)
+            view_width = round(bb.size.X + 2 * view_margin, self.precision)
+            view_height = round(bb.size.Y + 2 * view_margin, self.precision)
         view_box = [str(f) for f in [view_left, view_top, view_width, view_height]]
         doc_width = round(view_width * self.scale, self.precision)
         doc_height = round(view_height * self.scale, self.precision)
