@@ -59,6 +59,7 @@ from build123d.exporters3d import (
     export_to_pcbway,
 )
 from build123d.geometry import Color, Location, Pos, Rot, Vector, VectorLike
+from build123d.importers import import_brep
 from build123d.objects_curve import Line
 from build123d.objects_part import Box, Cone, Cylinder, Sphere
 from build123d.objects_sketch import Circle, Rectangle
@@ -806,6 +807,85 @@ class TestExportGltfUVs(DirectApiTestCase):
         ]
         has_texcoord = any("TEXCOORD_0" in a for a in attrs)
         self.assertTrue(has_texcoord)
+
+
+class TestCadInterface:
+    """Shape.__cad_interface__, the producer side of the protocol"""
+
+    def test_shape_default_format(self):
+        result = Box(1, 2, 3).__cad_interface__()
+        assert result["version"] == 1
+        assert result["type"] == "shape"
+        assert result["format"] == "brep_binary"
+        assert result["brep_version"] == 1
+        shape = import_brep(io.BytesIO(result["data"]), binary=True)
+        assert shape.volume == pytest.approx(6)
+
+    def test_text_brep_has_no_triangulation(self):
+        sphere = Sphere(1)
+        sphere.mesh(0.1)  # a shape that has been displayed carries a mesh
+        result = sphere.__cad_interface__(accept=["brep_text"])
+        assert result["format"] == "brep_text"
+        assert b"Triangulations 0" in result["data"]
+        shape = import_brep(io.BytesIO(result["data"]))
+        assert shape.volume == pytest.approx(sphere.volume)
+
+    def test_accept_skips_unknown_formats(self):
+        result = Box(1, 1, 1).__cad_interface__(accept=["ocp", "step", "brep_text"])
+        assert result["format"] == "step"
+        assert result["data"].startswith(b"ISO-10303-21")
+        assert "brep_version" not in result
+
+    def test_nothing_acceptable(self):
+        with pytest.raises(ValueError):
+            Box(1, 1, 1).__cad_interface__(accept=["ocp"])
+        with pytest.raises(ValueError):
+            Box(1, 1, 1).__cad_interface__(accept=[])
+
+    def test_empty_shape(self):
+        with pytest.raises(ValueError):
+            Compound().__cad_interface__()
+
+    def test_assembly(self):
+        knob = Cylinder(1, 2)
+        knob.label, knob.color = "knob", Color("red")
+        plate = Box(10, 10, 1)
+        plate.label = "plate"
+        knobs = Compound(
+            children=[Pos(-3, 0, 1) * knob, Pos(3, 0, 1) * knob], label="knobs"
+        )
+        panel = Compound(children=[plate, Pos(Z=5) * knobs], label="panel")
+
+        result = panel.__cad_interface__(accept=["brep_text"])
+        assert result["type"] == "assembly"
+        # the two knobs share their geometry, which is sent once
+        assert len(result["shapes"]) == 2
+        assert all(s["format"] == "brep_text" for s in result["shapes"])
+
+        root = result["root"]
+        assert root["name"] == "panel"
+        assert root["shape"] is None
+        assert root["location"] == [
+            [1, 0, 0, 0],
+            [0, 1, 0, 0],
+            [0, 0, 1, 0],
+            [0, 0, 0, 1],
+        ]
+        plate_node, knobs_node = root["children"]
+        assert plate_node["name"] == "plate"
+        assert plate_node["color"] is None
+        assert plate_node["children"] == []
+        assert knobs_node["name"] == "knobs"
+        assert knobs_node["location"][2][3] == pytest.approx(5)
+
+        left, right = knobs_node["children"]
+        assert left["shape"] == right["shape"] != plate_node["shape"]
+        assert left["color"] == pytest.approx((1, 0, 0, 1))
+        # locations are relative to the parent, shapes in their own coordinates
+        assert left["location"][0][3] == pytest.approx(-3)
+        assert right["location"][0][3] == pytest.approx(3)
+        local = import_brep(io.BytesIO(result["shapes"][left["shape"]]["data"]))
+        assert local.center() == Vector(0, 0, 0)
 
 
 if __name__ == "__main__":

@@ -52,7 +52,7 @@ import itertools
 import warnings
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import reduce
 from math import inf
 from typing import (
@@ -1540,6 +1540,32 @@ class Shape(NodeMixin, Generic[TOPODS]):
         if self.is_empty:
             return hash(type(self))
         return hash(self.wrapped)
+
+    def __cad_interface__(
+        self, *, accept: Sequence[str] | None = None
+    ) -> dict[str, Any]:
+        """Hand this shape to another Python CAD tool
+
+        Implements the ``__cad_interface__`` protocol, by which tools such as
+        meshers, viewers or other CAD libraries read shapes and assemblies without
+        depending on build123d. The tool calls this method, not the user.
+
+        Args:
+            accept (Sequence[str], optional): formats the caller can read, most
+                preferred first: ``"brep_binary"``, ``"brep_text"`` or ``"step"``.
+                Others are skipped. Defaults to None, the cheapest format.
+
+        Raises:
+            ValueError: no format in ``accept`` is supported, or the shape is empty
+
+        Returns:
+            dict[str, Any]: the shape, or for a Compound with children its tree of
+            labels, locations and colours
+        """
+        # pylint: disable=import-outside-toplevel
+        from build123d.exporters3d import _cad_interface
+
+        return _cad_interface(self, accept)
 
     @overload
     def __rmul__(self, other: Plane | Location) -> Self: ...

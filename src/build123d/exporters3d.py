@@ -29,11 +29,12 @@ license:
 import tempfile
 import warnings
 import webbrowser
+from collections.abc import Sequence
 from datetime import datetime
 from io import BytesIO
 from os import PathLike, fsdecode
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import Any, BinaryIO, cast
 
 import nanocct.TopAbs as ta
 import requests
@@ -58,6 +59,7 @@ from nanocct.TDataStd import TDataStd_Name
 from nanocct.TDF import TDF_Label
 from nanocct.TDocStd import TDocStd_Document
 from nanocct.TopExp import TopExp_Explorer
+from nanocct.TopLoc import TopLoc_Location
 from nanocct.TopTools import TopTools_FormatVersion
 from nanocct.XCAFApp import XCAFApp_Application
 from nanocct.XCAFDoc import XCAFDoc_ColorType, XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
@@ -328,6 +330,65 @@ def export_brep(
         ).encode()
     cast(BytesIO, file_path).write(data)
     return True
+
+
+# Formats of the __cad_interface__ protocol that build123d writes, cheapest first
+_CAD_INTERFACE_FORMATS = ("brep_binary", "brep_text", "step")
+
+
+def _cad_interface(shape: Shape, accept: Sequence[str] | None) -> dict[str, Any]:
+    """The body of ``Shape.__cad_interface__``: the shape, or for a Compound with
+    children its assembly tree, as a dict of the ``__cad_interface__`` protocol
+    (https://github.com/DavidMStraub/cad-interface/blob/main/SPEC.md)"""
+    candidates = _CAD_INTERFACE_FORMATS if accept is None else accept
+    fmt = next((f for f in candidates if f in _CAD_INTERFACE_FORMATS), None)
+    if fmt is None:
+        raise ValueError(f"None of the formats {list(candidates)} is supported")
+
+    def encode(to_encode: Shape) -> dict[str, Any]:
+        buffer = BytesIO()
+        extra = {}
+        if fmt == "step":
+            export_step(to_encode, buffer)
+        else:
+            # version 1 without triangulation is readable by every OCCT version
+            binary = fmt == "brep_binary"
+            export_brep(to_encode, buffer, binary, version=1, triangulation=False)
+            extra = {"brep_version": 1}
+        data = buffer.getvalue()
+        return {"version": 1, "type": "shape", "format": fmt, "data": data, **extra}
+
+    if not (isinstance(shape, Compound) and shape.children):
+        return encode(shape)
+
+    # An assembly: geometry that several nodes share is encoded once
+    shapes: list[dict[str, Any]] = []
+    index: dict[Any, int] = {}
+
+    def node(part: Shape) -> dict[str, Any]:
+        has_children = isinstance(part, Compound) and bool(part.children)
+        # each node's shape is in its own coordinates, its location is relative
+        # to the parent, as in a build123d assembly
+        local = Compound.cast(part.wrapped.Located(TopLoc_Location()))
+        if has_children or part.is_empty:
+            shape_index = None
+        else:
+            if local.wrapped not in index:
+                index[local.wrapped] = len(shapes)
+                shapes.append(encode(local))
+            shape_index = index[local.wrapped]
+        trsf = part.wrapped.Location().Transformation()
+        matrix = [[trsf.Value(i, j) for j in range(1, 5)] for i in range(1, 4)]
+        return {
+            "name": part.label or None,
+            "location": matrix + [[0.0, 0.0, 0.0, 1.0]],
+            "color": None if part.color is None else tuple(part.color),
+            "shape": shape_index,
+            "children": [node(child) for child in part.children],
+        }
+
+    root = node(shape)
+    return {"version": 1, "type": "assembly", "shapes": shapes, "root": root}
 
 
 def export_gltf(
