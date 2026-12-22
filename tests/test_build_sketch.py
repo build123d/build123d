@@ -629,6 +629,30 @@ class TestBuildSketchObjects(unittest.TestCase):
         with self.assertRaises(ValueError):
             Text("test", 2, text_align=(TextAlign.LEFT, TextAlign.LEFT))
 
+    def test_slot_point_to_point(self):
+        with BuildSketch() as builder_test:
+            slot = SlotPointToPoint((0, 0), (4, 0), 2)
+        self.assertEqual(slot.point1, Vector(0, 0, 0))
+        self.assertEqual(slot.point2, Vector(4, 0, 0))
+        self.assertEqual(slot.slot_height, 2)
+        self.assertEqual(slot.rotation, 0)
+        self.assertEqual(slot.mode, Mode.ADD)
+        self.assertAlmostEqual(builder_test.sketch.area, 8 + pi, 5)
+        self.assertEqual(slot.faces()[0].normal_at(), Vector(0, 0, 1))
+        bbox = slot.bounding_box()
+        self.assertTupleAlmostEquals((-1, -1, 0), tuple(bbox.min), 5)
+        self.assertTupleAlmostEquals((5, 1, 0), tuple(bbox.max), 5)
+
+        diagonal = SlotPointToPoint((1, 2), (4, 6), 2, rotation=15)
+        curve_equiv = SlotCurve(Edge.make_line((1, 2), (4, 6)), 2, rotation=15)
+        self.assertAlmostEqual(diagonal.area, curve_equiv.area, 5)
+        self.assertTupleAlmostEquals(
+            tuple(curve_equiv.bounding_box().min), tuple(diagonal.bounding_box().min), 5
+        )
+        self.assertTupleAlmostEquals(
+            tuple(curve_equiv.bounding_box().max), tuple(diagonal.bounding_box().max), 5
+        )
+
     def test_trapezoid(self):
         with BuildSketch() as test:
             t = Trapezoid(6, 2, 63.434948823)
@@ -823,6 +847,8 @@ class TestBuildSketchObjects(unittest.TestCase):
     "slot,args",
     [
         (SlotOverall, (9, 10)),
+        (SlotPointToPoint, ((0, 0), (0, 0), 10)),
+        (SlotPointToPoint, ((0, 0), (2, 0), 0)),
         (SlotCenterToCenter, (-1, 10)),
         (SlotCenterPoint, ((0, 0, 0), (0, 0, 0), 10)),
     ],

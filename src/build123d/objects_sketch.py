@@ -553,6 +553,47 @@ class SlotOverall(BaseSketchObject):
         super().__init__(face, rotation, align, mode)
 
 
+class SlotPointToPoint(BaseSketchObject):
+    """Sketch Object: Slot Point To Point
+
+    Create a slot defined by its two end arc center points and height.
+
+    Args:
+        point1 (VectorLike): center point of first end arc
+        point2 (VectorLike): center point of second end arc
+        height (float): diameter of end arcs
+        rotation (float, optional): angle to rotate object. Defaults to 0
+        mode (Mode, optional): combination mode. Defaults to Mode.ADD
+
+    Raises:
+        ValueError: height <= 0 or coincident points
+    """
+
+    _applies_to = [BuildSketch._tag, BuildSheet._tag]
+
+    def __init__(
+        self,
+        point1: VectorLike,
+        point2: VectorLike,
+        height: float,
+        rotation: float = 0,
+        mode: Mode = Mode.ADD,
+    ):
+        p1 = Vector(point1)
+        p2 = Vector(point2)
+        if height <= 0:
+            raise ValueError(f"Slot height must be greater than zero, not {height}")
+        if (p2 - p1).length <= 1e-9:
+            raise ValueError("Slot points must not be coincident")
+
+        self.point1 = p1
+        self.point2 = p2
+        self.slot_height = height
+
+        face = Face(Wire([Edge.make_line(p1, p2)]).offset_2d(height / 2))
+        super().__init__(face, rotation, None, mode)
+
+
 class Superellipse(BaseSketchObject):
     """Sketch Object: Superellipse
 
