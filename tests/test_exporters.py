@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 import warnings
+import xml.etree.ElementTree as ET
 from unittest.mock import PropertyMock, patch
 
 import pytest
@@ -387,6 +388,39 @@ class ExportersValidationTestCase(unittest.TestCase):
     def test_svg_nothing_to_export(self):
         with self.assertRaisesRegex(ValueError, "No shapes to export"):
             ExportSVG().write(BytesIO())
+
+    def test_svg_explicit_view_box(self):
+        svg = ExportSVG(
+            unit=Unit.MM,
+            margin=10,
+            fit_to_stroke=True,
+            line_weight=2.0,
+            view_box=(0, 0, 650, 500),
+        )
+        svg.add_shape(Pos(100, 50) * Rectangle(20, 10))
+        buf = BytesIO()
+        svg.write(buf)
+        root = ET.fromstring(buf.getvalue())
+        self.assertEqual(root.attrib["width"], "650mm")
+        self.assertEqual(root.attrib["height"], "500mm")
+        self.assertEqual(root.attrib["viewBox"], "0 -500 650 500")
+
+    def test_svg_explicit_view_box_with_negative_origin_and_empty_drawing(self):
+        svg = ExportSVG(unit=Unit.CM, scale=2, view_box=(-10, -20, 100, 80))
+        buf = BytesIO()
+        svg.write(buf)
+        root = ET.fromstring(buf.getvalue())
+        self.assertEqual(root.attrib["width"], "200cm")
+        self.assertEqual(root.attrib["height"], "160cm")
+        self.assertEqual(root.attrib["viewBox"], "-10 -60 100 80")
+
+    def test_svg_invalid_view_box(self):
+        with self.assertRaisesRegex(ValueError, "4-tuple"):
+            ExportSVG(view_box=(0, 0, 100))  # type: ignore[arg-type]
+        for bad in ((0, 0, 0, 10), (0, 0, 10, -5)):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "positive"):
+                    ExportSVG(view_box=bad)
 
     def test_dxf_bspline_without_location(self):
         spline = Spline((0, 0), (5, 6), (10, 1)).edge()
