@@ -1683,15 +1683,17 @@ class Shape(NodeMixin, Generic[TOPODS]):
                 for placed, density in known:
                     if density:  # the kernel refuses a density of zero
                         part = GProp_GProps()
-                        BRepGProp.VolumeProperties_s(placed, part)
+                        BRepGProp.VolumeProperties_s(placed, part, True)
                         total.Add(part, density * scale)
                 if total.Mass() or not or_by_volume:
                     return total
             elif known and not or_by_volume:
                 raise ValueError("Shape's density is missing")
 
+        # Only what is closed encloses a volume. The kernel would count a face
+        # lying loose beside a solid too, by the cone from the origin to it.
         properties = GProp_GProps()
-        BRepGProp.VolumeProperties_s(self.wrapped, properties)
+        BRepGProp.VolumeProperties_s(self.wrapped, properties, bool(self.solids()))
         return properties
 
     def bounding_box(

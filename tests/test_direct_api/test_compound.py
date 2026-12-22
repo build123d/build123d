@@ -33,10 +33,10 @@ from pathlib import Path
 from build123d.build_common import GridLocations, PolarLocations
 from build123d.build_enums import Align, CenterOf, Mode
 from build123d.build_part import BuildPart
-from build123d.geometry import Location, Plane, Pos, Vector
+from build123d.geometry import Axis, Location, Plane, Pos, Vector
 from build123d.objects_part import BasePartObject, Box
 from build123d.operations_generic import insert
-from build123d.objects_sketch import Circle
+from build123d.objects_sketch import Circle, Rectangle
 from build123d.text import FontManager
 from build123d.build_line import BuildLine
 from build123d.objects_curve import Polyline
@@ -111,6 +111,30 @@ class TestCompound(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             test_compound.center(CenterOf.GEOMETRY)
+
+    def test_loose_faces_have_no_mass(self):
+        """A face beside a solid changes none of the mass properties"""
+        box = Pos(0, 0, 5) * Box(2, 2, 2)
+        sketch = Pos(20, 0, 10) * Rectangle(2, 2)
+        for material in (None, "mild_steel"):
+            box.material = material
+            alone = Compound([box.solid()])
+            alone.material = material
+            for mixed in (
+                Compound([box.solid(), sketch.face()]),
+                Compound(children=[box, sketch]),
+            ):
+                mixed.material = material
+                with self.subTest(material=material, children=len(mixed.children)):
+                    self.assertAlmostEqual(mixed.center(), (0, 0, 5), 5)
+                    self.assertAlmostEqual(
+                        mixed.radius_of_gyration(Axis.Z),
+                        alone.radius_of_gyration(Axis.Z),
+                        5,
+                    )
+                    self.assertAlmostEqual(
+                        mixed.matrix_of_inertia[0][0], alone.matrix_of_inertia[0][0], 5
+                    )
 
     def test_center_of_mass_by_density(self):
         light = Box(10, 10, 10)
