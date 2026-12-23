@@ -142,6 +142,15 @@ class TestDraftFunctionality(unittest.TestCase):
             metric_drawing._number_with_units(3.14, tolerance=(0.01, 0)),
             "3.14 +0.01 -0.00mm",
         )
+        for unit, label in (
+            (Unit.MC, "1000000.00µm"),
+            (Unit.CM, "100.00cm"),
+            (Unit.M, "1.00m"),
+        ):
+            self.assertEqual(Drafting(unit=unit)._number_with_units(1000), label)
+        self.assertEqual(
+            metric_drawing._number_with_units(3.14, tolerance=1), "3.14 ±1.00mm"
+        )
         whole_number_drawing = Drafting(decimal_precision=-1)
         self.assertEqual(whole_number_drawing._number_with_units(314.1), "310mm")
 

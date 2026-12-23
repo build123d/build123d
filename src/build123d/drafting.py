@@ -35,7 +35,7 @@ from collections.abc import Iterable
 
 from typing_extensions import deprecated
 
-from build123d.build_constants import IN, MM
+from build123d.build_constants import CM, IN, MC, MM, M
 from build123d.build_enums import (
     Align,
     FontStyle,
@@ -250,10 +250,14 @@ class Drafting:
         else:
             qualified_display_units = display_units
 
-        unit_str = Drafting.unit_LUT[self.is_metric] if qualified_display_units else ""
+        unit_str = ""
+        if qualified_display_units:
+            unit_str = Drafting.unit_LUT[self.is_metric]
+            if self.is_metric and self.unit != Unit.MM:
+                unit_str = self.unit.value
         if tolerance is None:
             tolerance_str = ""
-        elif isinstance(tolerance, float):
+        elif isinstance(tolerance, (int, float)):
             tolerance_str = f" ±{self._number_with_units(tolerance)}"
         else:
             tolerance_str = (
@@ -261,8 +265,12 @@ class Drafting:
                 f" -{self._number_with_units(tolerance[1])}"
             )
         if self.is_metric or self.number_display == NumberDisplay.DECIMAL:
-            unit_lut = {True: MM, False: IN}
-            measurement = self._round_to_str(number / unit_lut[self.is_metric])
+            unit_size = IN
+            if self.is_metric:
+                unit_size = {Unit.MC: MC, Unit.MM: MM, Unit.CM: CM, Unit.M: M}[
+                    self.unit
+                ]
+            measurement = self._round_to_str(number / unit_size)
             return_value = f"{measurement}{unit_str}{tolerance_str}"
         else:
             whole_part = floor(number / IN)
