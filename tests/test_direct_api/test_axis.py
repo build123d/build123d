@@ -213,6 +213,14 @@ class TestAxis(unittest.TestCase):
         i = Axis.X & Axis((1, 0, 0), (1, 0, 0))
         self.assertEqual(i, Axis.X)
 
+        # the same line in the opposite direction
+        for first, second in (
+            (Axis.X, -Axis.X),
+            (Axis((5, 0, 0), (1, 0, 0)), Axis((9, 0, 0), (-1, 0, 0))),
+            (Axis((5, 0, 0), (1, 0, 0)), Axis((100, 0, 0), (-1, 0, 0))),
+        ):
+            self.assertEqual(first & second, first)
+
         # Skew case
         self.assertIsNone(Axis.X.intersect(Axis((0, 1, 1), (0, 0, 1))))
 
