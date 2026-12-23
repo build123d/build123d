@@ -91,7 +91,7 @@ from nanocct.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
 from nanocct.BRepProj import BRepProj_Projection
 from nanocct.BRepTools import BRepTools, BRepTools_ReShape, BRepTools_WireExplorer
 from nanocct.ElCLib import ElCLib
-from nanocct.Extrema import Extrema_ExtPC
+from nanocct.Extrema import Extrema_ExtPC, Extrema_LocateExtPC
 from nanocct.GC import (
     GC_MakeArcOfCircle,
     GC_MakeArcOfEllipse,
@@ -1410,8 +1410,10 @@ class Mixin1D(Shape[TOPODS]):
                 worked out on one edge at a time, so along a Wire the frame can
                 roll about the tangent from one edge to the next. The CONTINUOUS
                 frame is the CORRECTED frame carried from edge to edge without
-                that roll, as a section swept along the Wire is carried; on an
-                Edge it is the CORRECTED frame. Defaults to FrameMethod.FRENET.
+                that roll, as a section swept along the Wire is carried, and
+                turned at each corner of the Wire to face along the next edge;
+                on an Edge it is the CORRECTED frame. Defaults to
+                FrameMethod.FRENET.
             x_dir (VectorLike, optional): override the x_dir to help with plane
                 creation along a 1D shape. Must be perpendicular to shapes tangent.
                 Defaults to None.
@@ -1435,6 +1437,7 @@ class Mixin1D(Shape[TOPODS]):
             frame_method = FrameMethod.CORRECTED
 
         # param_at and _occt_param_at measure a reversed shape from its other end
+        along_curve = self.is_forward
         if isinstance(self, Wire):
             if frame_method == FrameMethod.CORRECTED:
                 # BRep_CompCurve parameter
@@ -1445,11 +1448,13 @@ class Mixin1D(Shape[TOPODS]):
             else:
                 # A BRep_Curve parameter taken from a Edge based curve
                 if position_mode == PositionMode.PARAMETER:
-                    curve, param, _ = self._occt_param_at(
-                        distance * self.length, PositionMode.LENGTH
-                    )
-                else:
-                    curve, param, _ = self._occt_param_at(distance, PositionMode.LENGTH)
+                    distance = distance * self.length
+                curve, param, edge_forward = self._occt_param_at(
+                    distance, PositionMode.LENGTH
+                )
+                # The frame is that of one edge, which the wire follows only
+                # where the two are stored in the same direction
+                along_curve = edge_forward == self.is_forward
 
         else:  # Edge
             if position_mode == PositionMode.PARAMETER:
@@ -1464,7 +1469,7 @@ class Mixin1D(Shape[TOPODS]):
         else:
             law = GeomFill_CorrectedFrenet()
         law.SetCurve(curve)
-        return self._frame_location(curve, param, law, x_dir)
+        return self._frame_location(curve, param, law, x_dir, along_curve)
 
     def _frame_location(
         self,
@@ -1472,8 +1477,11 @@ class Mixin1D(Shape[TOPODS]):
         param: float,
         law: GeomFill_TrihedronLaw,
         x_dir: VectorLike | None,
+        along_curve: bool,
     ) -> Location:
-        """The Location at a curve parameter, framed by a trihedron law on that curve"""
+        """The Location at a curve parameter, framed by a trihedron law on that
+        curve and facing along the curve or, where the shape runs the other way,
+        against it"""
         tangent, normal, binormal = gp_Vec(), gp_Vec(), gp_Vec()
         law.D0(param, tangent, normal, binormal)
         pnt = curve.Value(param)
@@ -1494,7 +1502,7 @@ class Mixin1D(Shape[TOPODS]):
                 gp_Ax3(pnt, gp_Dir(tangent.XYZ()), gp_Dir(normal.XYZ())), gp_Ax3()
             )
         loc = Location(TopLoc_Location(transformation))
-        if self.is_forward:
+        if along_curve:
             return loc
         return -loc
 
@@ -1542,7 +1550,10 @@ class Mixin1D(Shape[TOPODS]):
             else:
                 law = GeomFill_CorrectedFrenet()
             law.SetCurve(curve)
-            return [self._frame_location(curve, p, law, x_dir) for p in params]
+            return [
+                self._frame_location(curve, p, law, x_dir, self.is_forward)
+                for p in params
+            ]
         if distances is not None:
             return [
                 self.location_at(d, position_mode, frame_method, x_dir)
@@ -5108,6 +5119,14 @@ class Wire(Mixin1D[TopoDS_Wire]):
         is the same however its frame is rolled. The frame at the start of the
         wire is therefore carried by the motion along each edge in turn, which
         is how the kernel carries a section swept along the wire.
+
+        Where two edges meet at a corner the frame turns on the spot to face
+        along the second, about the axis through the corner that is square to
+        both. Where the wire doubles back there is no such axis, and the frame
+        turns about the direction nearest to that of Axis.Z that is square to
+        the wire: Axis.Z itself for a wire drawn on Plane.XY. A wire that
+        doubles back along Axis.Z has no nearest one, and its frame does not
+        turn there.
         """
         remaining = distance
         if position_mode == PositionMode.PARAMETER:
@@ -5129,14 +5148,37 @@ class Wire(Mixin1D[TopoDS_Wire]):
 
     def _continuous_frames(self) -> Iterator[tuple[Edge, Location]]:
         """Each edge of the wire in order, with the corrected frame carried to
-        its start from the start of the wire, see :meth:`_continuous_location`"""
+        its start from the start of the wire, turning at each corner on the
+        way, see :meth:`_continuous_location`"""
+        edges = self.order_edges()
+        if not self.is_forward:
+            # order_edges runs a reversed wire from the end position_at ends at
+            edges = ShapeList(edge.reversed() for edge in reversed(edges))
         frame = None
-        for edge in self.order_edges():
+        arriving = Vector()
+        for edge in edges:
             start = edge.location_at(0, frame_method=FrameMethod.CORRECTED)
-            frame = start if frame is None else frame
+            if frame is None:
+                frame = start
+            else:
+                # At a corner the frame turns to face along the next edge, by
+                # the least turn that does: about the axis square to both edges
+                leaving = edge % 0
+                axis = arriving.cross(leaving)
+                angle = atan2(axis.length, arriving.dot(leaving)) / DEG2RAD
+                if axis.length <= TOLERANCE and angle > 90:
+                    # Doubling back leaves the axis open. Of the directions
+                    # square to the wire the nearest to Axis.Z is taken, which
+                    # for a wire drawn on Plane.XY is Axis.Z itself
+                    axis = Vector(0, 0, 1) - leaving * leaving.Z
+                if axis.length > TOLERANCE:
+                    corner = Location(edge @ 0)
+                    turn = Location((0, 0, 0), axis, angle)
+                    frame = corner * turn * corner.inverse() * frame
             yield edge, frame
             end = edge.location_at(1, frame_method=FrameMethod.CORRECTED)
             frame = end * start.inverse() * frame
+            arriving = edge % 1
 
     def order_edges(self) -> ShapeList[Edge]:
         """Return the edges in self ordered by wire direction and orientation"""
@@ -5201,21 +5243,35 @@ class Wire(Mixin1D[TopoDS_Wire]):
 
         # Project to comp-curve parameter
         extrema = Extrema_ExtPC(target_pnt.to_pnt(), curve)
-        if not extrema.IsDone() or extrema.NbExt() == 0:
-            raise RuntimeError("Failed to find point on curve")
-
         min_dist = float("inf")
         closest_pnt = None
         closest_param = None
-        for i in range(1, extrema.NbExt() + 1):
-            dist = extrema.SquareDistance(i)
-            if dist < min_dist:
-                min_dist = dist
-                closest_pnt = extrema.Point(i).Value()
-                closest_param = extrema.Point(i).Parameter()
+        if extrema.IsDone():
+            for i in range(1, extrema.NbExt() + 1):
+                dist = extrema.SquareDistance(i)
+                if dist < min_dist:
+                    min_dist = dist
+                    closest_pnt = extrema.Point(i).Value()
+                    closest_param = extrema.Point(i).Parameter()
 
         if closest_pnt is None or (Vector(closest_pnt) - target_pnt).length > TOLERANCE:
-            raise RuntimeError("Failed to find point on curve")
+            # The projection can leave out a point on a straight edge shortly
+            # before a corner. The point is then looked for near where it is
+            # by length along the curve, which alone is not exact enough.
+            length = GCPnts_AbscissaPoint.Length_s(curve)
+            along = min(max(position, 0.0), 1.0)
+            if not self.is_forward:
+                along = 1.0 - along
+            near = GCPnts_AbscissaPoint(curve, along * length, curve.FirstParameter())
+            local = Extrema_LocateExtPC(
+                target_pnt.to_pnt(), curve, near.Parameter(), TOLERANCE
+            )
+            if not local.IsDone():
+                raise RuntimeError("Failed to find point on curve")
+            closest_pnt = local.Point().Value()
+            closest_param = local.Point().Parameter()
+            if (Vector(closest_pnt) - target_pnt).length > TOLERANCE:
+                raise RuntimeError("Failed to find point on curve")
 
         return tcast(float, closest_param)
 

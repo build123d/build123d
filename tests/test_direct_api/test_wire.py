@@ -40,7 +40,15 @@ import build123d.topology.one_d as one_d
 from build123d.build_enums import FrameMethod, GeomType, PositionMode, Side
 from build123d.build_line import BuildLine
 from build123d.geometry import Axis, Color, Location, Plane, Pos, Rot, Vector
-from build123d.objects_curve import Curve, Line, JernArc, PolarLine, Polyline, Spline
+from build123d.objects_curve import (
+    Curve,
+    JernArc,
+    Line,
+    PolarLine,
+    Polyline,
+    Spline,
+    ThreePointArc,
+)
 from build123d.objects_sketch import Circle, Rectangle, RectangleRounded, RegularPolygon
 from build123d.operations_generic import fillet
 from build123d.exporters3d import export_step
@@ -379,6 +387,129 @@ class TestWire(unittest.TestCase):
             wire.location_at(0.2, frame_method=FrameMethod.CONTINUOUS, x_dir=(0, 0, 1)),
             wire.location_at(0.2, frame_method=FrameMethod.CORRECTED, x_dir=(0, 0, 1)),
         )
+
+    def test_param_at_before_a_corner(self):
+        """A position on a straight edge shortly before a corner has a parameter"""
+        polygon = Wire.make_polygon([(0, 0), (10, 0), (10, 10), (0, 12)], close=False)
+        wires = {
+            "a rectangle": (Rectangle(10, 5).wire(), 5 / 30),
+            "a polygon": (polygon, 10 / polygon.length),
+            "a reversed polygon": (
+                Wire(TopoDS.Wire(polygon.wrapped.Reversed())),
+                10 / polygon.length,
+            ),
+        }
+        for name, (wire, corner) in wires.items():
+            curve = wire.geom_adaptor()
+            for before in (0.0001, 0.002, 0.004):
+                position = corner - before
+                with self.subTest(wire=name, before=before):
+                    found = Vector(curve.Value(wire.param_at(position)))
+                    self.assertAlmostEqual(found, wire @ position, 6)
+                    frame = wire.location_at(
+                        position, frame_method=FrameMethod.CORRECTED
+                    )
+                    self.assertAlmostEqual(frame.position, wire @ position, 6)
+                    self.assertAlmostEqual(Plane(frame).z_dir, wire % position, 6)
+
+    def test_location_at_continuous_corners(self):
+        """The CONTINUOUS frame turns at a corner to face along the next edge"""
+
+        def frame_at(wire, u):
+            return Plane(wire.location_at(u, frame_method=FrameMethod.CONTINUOUS))
+
+        flat = {
+            "a polygon": Wire.make_polygon(
+                [(0, 0), (10, 0), (10, 10), (0, 12)], close=False
+            ),
+            "a rectangle": Rectangle(10, 5).wire(),
+            "a corner into an arc": Wire(
+                [Line((0, 0), (10, 0)), ThreePointArc((10, 0), (14, 6), (10, 12))]
+            ),
+            "doubling back": Wire([Line((0, 0), (10, 0)), Line((10, 0), (4, 0))]),
+        }
+        for name, wire in flat.items():
+            across = frame_at(wire, 0).x_dir.dot(Vector(0, 0, 1))
+            for u in (0.1, 0.35, 0.6, 0.85, 0.95):
+                with self.subTest(wire=name, u=u):
+                    frame = frame_at(wire, u)
+                    self.assertAlmostEqual(frame.origin, wire @ u, 6)
+                    self.assertAlmostEqual(frame.z_dir, wire % u, 6)
+                    # turning in the plane of the wire leaves the roll alone
+                    self.assertAlmostEqual(frame.x_dir.dot(Vector(0, 0, 1)), across, 6)
+
+        # a corner out of the plane of the one before it
+        wire = Wire.make_polygon(
+            [(0, 0, 0), (10, 0, 0), (10, 10, 0), (10, 10, 10)], close=False
+        )
+        for u in (0.2, 0.5, 0.8):
+            with self.subTest(wire="a 3D polyline", u=u):
+                self.assertAlmostEqual(frame_at(wire, u).z_dir, wire % u, 6)
+        # the frame turns about the axis of each corner and no further
+        self.assertAlmostEqual(frame_at(wire, 0.5).x_dir, frame_at(wire, 0.2).x_dir, 6)
+
+        # doubling back out of Plane.XY, the frame turns about the direction
+        # square to the wire that is nearest to Axis.Z
+        wire = Wire([Line((0, 0, 0), (10, 0, 10)), Line((10, 0, 10), (4, 0, 4))])
+        nearest = Vector(-1, 0, 1).normalized()
+        before, after = frame_at(wire, 0.3), frame_at(wire, 0.9)
+        self.assertAlmostEqual(after.origin, wire @ 0.9, 6)
+        self.assertAlmostEqual(after.z_dir, wire % 0.9, 6)
+        self.assertAlmostEqual(after.x_dir.dot(nearest), before.x_dir.dot(nearest), 6)
+        self.assertAlmostEqual(after.y_dir.dot(nearest), before.y_dir.dot(nearest), 6)
+
+    def test_location_at_continuous_reversed_wire(self):
+        """The CONTINUOUS frame of a reversed wire starts where the wire does"""
+        wire = Wire(
+            [
+                Edge.make_line((0, 0, 0), (0, 0, 5)),
+                Edge.make_tangent_arc((0, 0, 5), (0, 0, 1), (5, 0, 10)),
+                Edge.make_tangent_arc((5, 0, 10), (1, 0, 0), (10, 5, 10)),
+            ]
+        )
+        reversed_wire = Wire(TopoDS.Wire(wire.wrapped.Reversed()))
+        self.assertFalse(reversed_wire.is_forward)
+        for u in (0, 0.2, 0.5, 0.8, 1):
+            with self.subTest(u=u):
+                frame = Plane(
+                    reversed_wire.location_at(u, frame_method=FrameMethod.CONTINUOUS)
+                )
+                self.assertAlmostEqual(frame.origin, reversed_wire @ u, 6)
+                self.assertAlmostEqual(frame.z_dir, reversed_wire % u, 6)
+                # and it is the frame of the wire before it was reversed
+                expected = Plane(
+                    wire.location_at(u, frame_method=FrameMethod.CONTINUOUS)
+                )
+                self.assertAlmostEqual(frame.x_dir, expected.x_dir, 6)
+        by_length = reversed_wire.location_at(
+            4, PositionMode.LENGTH, FrameMethod.CONTINUOUS
+        )
+        self.assertAlmostEqual(by_length.position, Vector(0, 0, 4), 6)
+
+    def test_location_at_faces_along_the_wire(self):
+        """The frame faces the way the wire runs, whichever way its edges are stored"""
+        polygon = Wire.make_polygon([(0, 0), (10, 0), (10, 10), (0, 12)], close=False)
+        wires = {
+            "an edge drawn backwards": Wire(
+                [Line((0, 0), (10, 0)), Line((10, 10), (10, 0))]
+            ),
+            "a rectangle": Rectangle(10, 5).wire(),
+            "a reversed wire": Wire(TopoDS.Wire(polygon.wrapped.Reversed())),
+        }
+        for name, wire in wires.items():
+            for u in (0.1, 0.4, 0.6, 0.9):
+                with self.subTest(wire=name, u=u):
+                    self.assertAlmostEqual(Plane(wire ^ u).z_dir, wire % u, 6)
+                    by_length = wire.location_at(u * wire.length, PositionMode.LENGTH)
+                    self.assertAlmostEqual(Plane(by_length).z_dir, wire % u, 6)
+                    self.assertAlmostEqual(by_length.position, wire @ u, 6)
+
+        # an x_dir is kept on an edge stored against the wire
+        frame = Plane(
+            wires["an edge drawn backwards"].location_at(0.75, x_dir=(0, 0, 1))
+        )
+        self.assertAlmostEqual(frame.z_dir, Vector(0, 1, 0), 6)
+        self.assertAlmostEqual(frame.x_dir, Vector(0, 0, 1), 6)
 
     def test_location_at_reversed_wire(self):
         """location_at agrees with position_at on a reversed wire"""
@@ -913,8 +1044,16 @@ class TestWireParamAtExceptions(unittest.TestCase):
         mock_extrema = MagicMock()
         mock_extrema.IsDone.return_value = True
         mock_extrema.NbExt.return_value = 0
+        # and the search near the point, which is tried next, to fail as well
+        mock_local = MagicMock()
+        mock_local.IsDone.return_value = False
 
-        with patch("build123d.topology.one_d.Extrema_ExtPC", return_value=mock_extrema):
+        with (
+            patch("build123d.topology.one_d.Extrema_ExtPC", return_value=mock_extrema),
+            patch(
+                "build123d.topology.one_d.Extrema_LocateExtPC", return_value=mock_local
+            ),
+        ):
             with self.assertRaises(RuntimeError) as ctx:
                 wire.param_at(0.5)
             self.assertIn("Failed to find point on curve", str(ctx.exception))
@@ -933,8 +1072,17 @@ class TestWireParamAtExceptions(unittest.TestCase):
         mock_point.Parameter.return_value = 0.123
         mock_extrema.Point.return_value = mock_point
         mock_extrema.SquareDistance.return_value = 1000.0 * 1000.0
+        # and the search near the point, which is tried next, to be as far off
+        mock_local = MagicMock()
+        mock_local.IsDone.return_value = True
+        mock_local.Point.return_value = mock_point
 
-        with patch("build123d.topology.one_d.Extrema_ExtPC", return_value=mock_extrema):
+        with (
+            patch("build123d.topology.one_d.Extrema_ExtPC", return_value=mock_extrema),
+            patch(
+                "build123d.topology.one_d.Extrema_LocateExtPC", return_value=mock_local
+            ),
+        ):
             with self.assertRaises(RuntimeError) as ctx:
                 wire.param_at(0.5)
             self.assertIn("Failed to find point on curve", str(ctx.exception))
