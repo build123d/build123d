@@ -41,6 +41,12 @@ class TestPack(unittest.TestCase):
             str([p.bounding_box() for p in packed]),
         )
 
+    def test_zero_padding(self):
+        """Boxes that only touch after packing are not reported as overlapping."""
+        packed = pack([Box(0.1, 0.3, 1), Box(0.3, 0.2, 1)], padding=0)
+        bb = (Part() + packed).bounding_box()
+        self.assertAlmostEqual(bb.size, (0.3, 0.5, 1), 5)
+
     def test_random_boxes(self):
         """Test pack with larger (and randomized) inputs."""
         random.seed(123456)

@@ -32,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import cast
 
-from build123d.geometry import Location, Pos
+from build123d.geometry import TOLERANCE, Location, Pos
 from build123d.pack_utils import _pack2d
 from build123d.topology.shape_core import Shape
 
@@ -71,7 +71,7 @@ def pack(
         min_y = max(bb1.min.Y, bb2.min.Y)
         max_x = min(bb1.max.X, bb2.max.X)
         max_y = min(bb1.max.Y, bb2.max.Y)
-        return max_x > min_x and max_y > min_y
+        return max_x - min_x > TOLERANCE and max_y - min_y > TOLERANCE
 
     bb = [t.bounding_box() for t in translated]
     for i, bb_i in enumerate(bb):
