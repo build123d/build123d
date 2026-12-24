@@ -25,7 +25,6 @@ keywords = [
     "opencascade",
     "python",
 ]
-license = {text = "Apache-2.0"}
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
@@ -50,7 +49,7 @@ dependencies = [
 
     # Install standard official lib3mf on everything EXCEPT linux aarch64
     "lib3mf >= 2.4.1; sys_platform != 'linux' or platform_machine != 'aarch64'",
-    
+
     # Install py-lib3mf ONLY on linux aarch64
     "py-lib3mf >= 2.4.1; sys_platform == 'linux' and platform_machine == 'aarch64'",
     "bd_materials >= 0.2.0, < 0.3.0",
@@ -137,3 +136,81 @@ show_missing = true
 [tool.diff_cover]
 fail_under = 95
 show_uncovered = true
+
+[tool.pylint.main]
+extension-pkg-allow-list = ["nanocct"]
+ignore-paths = [
+    "./src/build123d/_version.py", # Generated
+]
+
+[tool.pylint.basic]
+# Good variable names which should always be accepted
+good-names = [
+    "i", "j", "k", "u", "v", "x", "y", "z", "ex", "Run", "_",
+    "X", "Y", "Z", "XY", "YZ", "ZX", "XZ", "YX", "ZY",
+]
+
+# Type aliases follow class-like PascalCase naming, e.g. Align2D.
+typealias-rgx = "^_?[A-Z][A-Za-z0-9]*$"
+
+# Type variables follow PEP 484-style short names, optionally covariant/contravariant.
+typevar-rgx = "^_?[A-Z][A-Za-z0-9]*(_co|_contra)?$"
+
+[tool.pylint.messages_control]
+disable = [
+    "unsubscriptable-object",       # False positives
+    "use-a-generator",              # all([..]) is just fine
+    "protected-access",             # _variable to be hidden from external users
+    "too-few-public-methods",       # Objects and Operations will not have methods outside of _init
+    "too-many-public-methods",      # .. but some of classes have many methods
+    "too-many-lines",               # the classes are complex
+    "too-many-locals",              # algorithms are complex and depend on many objects
+    "too-many-branches",            # algorithms are complex - this is not helpful
+    "too-many-statements",          # algorithms are complex - this is not helpful
+    "too-many-instance-attributes", # not helpful
+]
+
+[tool.pylint.typecheck]
+ignored-modules = [
+    "nanocct",
+    "vtkmodules",
+    "scipy.spatial",
+    "ezdxf",
+    "anytree",
+    "IPython",
+    "trianglesolver",
+    "scipy",
+    "numpy",
+]
+
+[tool.pylint.design]
+max-args = 10
+max-positional-arguments = 10
+
+[tool.pylint.similarities]
+# Constructor plumbing and dimension-parallel topology methods are structurally
+# alike by design; four lines flags shapes rather than duplication.
+min-similarity-lines = 7
+
+[tool.mypy]
+warn_unused_ignores = true
+warn_redundant_casts = true
+strict_equality = true
+enable_error_code = ["ignore-without-code"]
+
+[[tool.mypy.overrides]]
+module = [
+    "anytree.*",
+    "build123d.topology.jupyter_tools.*",
+    "IPython.*",
+    "numpy.*",
+    "ocpsvg.*",
+    "scipy.*",
+    "svgpathtools.*",
+    "trianglesolver.*",
+    "vtkmodules.*",
+    "ezdxf.*",
+    "setuptools_scm.*",
+    "lib3mf.*",
+]
+ignore_missing_imports = true

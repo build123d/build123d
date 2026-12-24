@@ -28,7 +28,7 @@ jobs:
 
       - name: Typecheck (mypy)
         run: |
-          mypy --config-file mypy.ini src/build123d
+          mypy src/build123d
 
       - name: Typecheck (ty)
         run: |
