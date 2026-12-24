@@ -26,6 +26,7 @@ license:
 
 """
 
+import math
 import tempfile
 import warnings
 import webbrowser
@@ -65,13 +66,16 @@ from nanocct.XSControl import XSControl_WorkSession
 from nanocct.BinTools import BinTools
 from nanocct.BRepTools import BRepTools
 from nanocct.STEPCAFControl import STEPCAFControl_Writer
-from nanocct.StlAPI import StlAPI_Writer
+from nanocct.BRep import BRep_Tool
+from nanocct.Poly import Poly_MergeNodesTool
+from nanocct.RWStl import RWStl
+from nanocct.TopLoc import TopLoc_Location
 
 from threejs_materials import PbrProperties, inject_materials
 
 from build123d.build_constants import UNITS_PER_METER
 from build123d.build_enums import PrecisionMode, Unit
-from build123d.geometry import Location
+from build123d.geometry import TOLERANCE, Location
 from build123d.topology import Compound, Curve, Part, Shape, Sketch
 
 
@@ -567,10 +571,30 @@ def export_stl(
     )
     mesh.Perform()
 
-    writer = StlAPI_Writer()
+    # The mesher collapses one side of a triangle at every pole, apex and ball
+    # corner. Merging the coincident nodes drops those triangles, which would
+    # otherwise leave open edges in the file
+    merger = Poly_MergeNodesTool(math.pi, TOLERANCE)
+    loc = TopLoc_Location()
+    for face in to_export.faces():
+        triangulation = BRep_Tool.Triangulation_s(face.wrapped, loc)
+        if triangulation is not None:
+            merger.AddTriangulation(
+                triangulation,
+                loc.Transformation(),
+                face.wrapped.Orientation() == ta.TopAbs_REVERSED,
+            )
+    if merger.NbElements() == 0:
+        return False
 
-    writer.SetASCIIMode(ascii_format)
-    return writer.Write(to_export.wrapped, str(output_path))
+    if ascii_format:
+        written, text = RWStl.WriteAscii_s(merger.Result())
+        content = text.encode("ascii")
+    else:
+        written, content = RWStl.WriteBinary_s(merger.Result())
+    if written:
+        output_path.write_bytes(content)
+    return written
 
 
 def export_obj(
