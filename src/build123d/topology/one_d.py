@@ -5141,11 +5141,10 @@ class Wire(Mixin1D[TopoDS_Wire]):
     def order_edges(self) -> ShapeList[Edge]:
         """Return the edges in self ordered by wire direction and orientation"""
 
-        # Sorting by a reversed wire runs against the orientation of its edges
-        sorted_edges = self.edges().sort_by(self, reverse=not self.is_forward)
-        ordered_edges = ShapeList([sorted_edges[0]])
+        connected_edges = self.edges()
+        ordered_edges = ShapeList([connected_edges[0]])
 
-        for edge in sorted_edges[1:]:
+        for edge in connected_edges[1:]:
             last_edge = ordered_edges[-1]
             if abs(last_edge @ 1 - edge @ 0) < TOLERANCE:
                 ordered_edges.append(edge)
@@ -5626,12 +5625,15 @@ class Wire(Mixin1D[TopoDS_Wire]):
 
         start_u, end_u = sorted([start_u, end_u])
 
-        # Extract the edges in order
-        ordered_edges = self.edges().sort_by(self)
+        # Extract the edges in connection order
+        ordered_edges = self.edges()
         if not self.is_forward:
-            # The edges of a reversed wire run against its positions, so turn
-            # each around for the position along it to start where it is met
-            ordered_edges = ShapeList(edge.reversed() for edge in ordered_edges)
+            # The edges of a reversed wire run against its positions, so take
+            # them from the last and turn each around for the position along it
+            # to start where it is met
+            ordered_edges = ShapeList(
+                edge.reversed() for edge in reversed(ordered_edges)
+            )
 
         # If this is really just an edge, skip the complexity of a Wire
         if len(ordered_edges) == 1:

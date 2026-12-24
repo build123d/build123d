@@ -567,6 +567,29 @@ class TestWire(unittest.TestCase):
                     self.assertAlmostEqual(trimmed @ 0, start, 5)
                     self.assertAlmostEqual(trimmed @ 1, end, 5)
 
+    def test_trim_seam_and_self_crossing_wires(self):
+        # Issue #1668: the center of an edge can lie on another edge of the wire
+        drilled = Solid.make_box(10, 20, 30) - Solid.make_cylinder(
+            3, 30, Plane((5, 10, 0))
+        )
+        seam = drilled.faces().filter_by(GeomType.CYLINDER)[0].outer_wire()
+        bowtie = Polyline((0, 0), (10, 10), (10, 0), (0, 10)).wire()
+        wires = {"seam": seam, "bowtie": bowtie}
+        wires |= {
+            f"reversed {name}": Wire(TopoDS.Wire(wire.wrapped.Reversed()))
+            for name, wire in wires.items()
+        }
+        for name, wire in wires.items():
+            with self.subTest(wire=name):
+                trimmed = wire.trim(0.2, 0.8)
+                self.assertAlmostEqual(trimmed.length, wire.length * 0.6, 5)
+                self.assertAlmostEqual(trimmed @ 0, wire @ 0.2, 5)
+                self.assertAlmostEqual(trimmed @ 0.5, wire @ 0.5, 5)
+                self.assertAlmostEqual(trimmed @ 1, wire @ 0.8, 5)
+                ordered_edges = wire.order_edges()
+                for edge, next_edge in zip(ordered_edges, ordered_edges[1:]):
+                    self.assertAlmostEqual(edge @ 1, next_edge @ 0, 5)
+
     def test_order_edges_reversed_wire(self):
         # The edges stay in the kernel's order, each joined to the next
         for name, wire in self._reversed_wires().items():
