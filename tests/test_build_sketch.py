@@ -595,6 +595,12 @@ class TestBuildSketchObjects(unittest.TestCase):
         self.assertFalse(hasattr(compound, "font"))
         self.assertFalse(hasattr(compound, "font_path"))
 
+    def test_text_font_path_not_loaded(self):
+        with self.assertWarnsRegex(UserWarning, "NoSuchFont.ttf") as context:
+            text = Text("test", 2, font_path="NoSuchFont.ttf")
+        self.assertEqual(context.filename, __file__)
+        self.assertEqual(text.font, Text("test", 2).font)
+
     def test_text_singleline(self):
         font_size = 10
         singleline = Text("test", font_size, "singleline")
