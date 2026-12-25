@@ -28,7 +28,12 @@ license:
 
 import re
 import unittest
+from unittest.mock import patch
 
+from anytree import LoopError, TreeError
+
+from build123d.geometry import Location
+from build123d.objects_part import Box
 from build123d.topology import Compound, Solid
 
 
@@ -119,6 +124,90 @@ class TestAssembly(unittest.TestCase):
         sphere.parent = assembly
         overlap, pair, distance = assembly.do_children_intersect()
         self.assertTrue(overlap)
+
+
+class TestAssignChildren(unittest.TestCase):
+    """The compound follows the children, and is rebuilt once per assignment.
+
+    The children are Boxes, as only a child that is itself a Compound rebuilds
+    its parent when it is attached or detached on its own.
+    """
+
+    def setUp(self):
+        self.boxes = [Box(1, 1, 1).locate(Location((3 * i, 0, 0))) for i in range(5)]
+
+    def assertInStep(self, assembly: Compound, children: list):
+        """The tree and the OCCT compound both hold children, in order"""
+        self.assertEqual(len(assembly.children), len(children))
+        for actual, expected in zip(assembly.children, children):
+            self.assertIs(actual, expected)
+            self.assertIs(actual.parent, assembly)
+        shapes = list(assembly)
+        self.assertEqual(len(shapes), len(children))
+        for shape, child in zip(shapes, children):
+            placed = child.wrapped.Moved(assembly.wrapped.Location())
+            self.assertTrue(shape.wrapped.IsSame(placed))
+
+    def test_rebuilt_once(self):
+        rebuild = Compound._rebuild_from_children
+        with patch.object(
+            Compound, "_rebuild_from_children", autospec=True, side_effect=rebuild
+        ) as rebuilds:
+            assembly = Compound(children=self.boxes)
+            self.assertEqual(rebuilds.call_count, 1)
+            assembly.children = self.boxes[:2]  # once to detach, once to attach
+            self.assertEqual(rebuilds.call_count, 3)
+            del assembly.children
+            self.assertEqual(rebuilds.call_count, 4)
+        self.assertInStep(assembly, [])
+
+    def test_replace_children(self):
+        assembly = Compound(children=self.boxes[:3])
+        assembly.locate(Location((0, 0, 5)))
+        assembly.children = reversed(self.boxes)
+        self.assertInStep(assembly, self.boxes[::-1])
+        self.assertAlmostEqual(assembly.position.Z, 5, 5)
+        assembly.children = []
+        self.assertInStep(assembly, [])
+
+    def test_single_child_after_assignment(self):
+        assembly = Compound(children=self.boxes[:3])
+        self.boxes[3].parent = assembly
+        self.assertInStep(assembly, self.boxes[:4])
+        self.boxes[0].parent = None
+        self.assertInStep(assembly, self.boxes[1:4])
+
+    def test_children_taken_from_another_assembly(self):
+        source = Compound(children=self.boxes)
+        target = Compound(children=self.boxes[1:3])
+        self.assertInStep(target, self.boxes[1:3])
+        self.assertInStep(source, [self.boxes[0], *self.boxes[3:]])
+
+    def test_refused_children(self):
+        """A refused assignment restores the children, and later ones work"""
+        assembly = Compound(children=self.boxes[:2])
+        outer = Compound(children=[assembly])
+        for error, refused in (
+            (LoopError, [self.boxes[2], outer]),
+            (TreeError, [self.boxes[2], self.boxes[2]]),
+            (ValueError, [self.boxes[2], Compound._DisplayNode()]),
+        ):
+            with self.subTest(error=error):
+                with self.assertRaises(error):
+                    assembly.children = refused
+                self.assertInStep(assembly, self.boxes[:2])
+                self.assertIsNone(self.boxes[2].parent)
+                self.boxes[3].parent = assembly
+                self.assertInStep(assembly, self.boxes[:2] + [self.boxes[3]])
+                self.boxes[3].parent = None
+
+    def test_refused_children_of_empty_assembly(self):
+        assembly = Compound()
+        with self.assertRaises(LoopError):
+            assembly.children = [self.boxes[0], assembly]
+        self.assertInStep(assembly, [])
+        self.boxes[1].parent = assembly
+        self.assertInStep(assembly, [self.boxes[1]])
 
 
 if __name__ == "__main__":

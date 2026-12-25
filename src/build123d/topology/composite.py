@@ -136,6 +136,9 @@ class Compound(Mixin3D[TopoDS_Compound]):
 
     build123d_type: ClassVar[str] = "Compound"
     order = 4.0
+    # True while the children are assigned together, when the compound is rebuilt
+    # once for all of them rather than as each one is attached or detached
+    _assigning_children: bool = False
 
     # ---- Constructor ----
 
@@ -1007,10 +1010,12 @@ class Compound(Mixin3D[TopoDS_Compound]):
     def _post_attach(self, parent: Compound):
         """Method call after attaching to `parent`."""
         logger.debug("Updated parent of %s to %s", self.label, parent.label)
-        parent._rebuild_from_children()
+        if not parent._assigning_children:
+            parent._rebuild_from_children()
 
     def _post_attach_children(self, children: Iterable[Shape]):
         """Method call after attaching `children`."""
+        self._assigning_children = False
         if children:
             kids = ",".join([child.label for child in children])
             logger.debug("Adding children %s to %s", kids, self.label)
@@ -1021,13 +1026,14 @@ class Compound(Mixin3D[TopoDS_Compound]):
     def _post_detach(self, parent: Compound):
         """Method call after detaching from `parent`."""
         logger.debug("Removing parent of %s (%s)", self.label, parent.label)
-        if parent.children:
+        if parent.children and not parent._assigning_children:
             parent._rebuild_from_children()
         # else:
         #     parent.wrapped = None
 
     def _post_detach_children(self, children):
-        """Method call before detaching `children`."""
+        """Method call after detaching `children`."""
+        self._assigning_children = False
         if children:
             kids = ",".join([child.label for child in children])
             logger.debug("Removing children %s from %s", kids, self.label)
@@ -1044,6 +1050,12 @@ class Compound(Mixin3D[TopoDS_Compound]):
         """Method call before attaching `children`."""
         if not all(isinstance(child, Shape) for child in children):
             raise ValueError("Each child must be of type Shape")
+        self._assigning_children = True
+
+    def _pre_detach_children(self, children):
+        """Method call before detaching `children`."""
+        logger.debug("Detaching %d children from %s", len(children), self.label)
+        self._assigning_children = True
 
     def _remove(self, shape: Shape) -> Compound:
         """Return self with the specified shape removed.
