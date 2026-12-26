@@ -327,6 +327,15 @@ class TestVector(unittest.TestCase):
             a.transform(pxy_o1.reverse_transform, is_direction=True), a.normalized()
         )
 
+    def test_direction_skips_large_translation(self):
+        """A translation must not round away a direction's components."""
+        offset = 6_000_000_000
+        matrix = Matrix([[-1, 0, 0, offset], [0, 1, 0, offset], [0, 0, 1, 0]])
+        direction = Vector(0.001, 0.002, 0).transform(matrix, is_direction=True)
+        self.assertAlmostEqual(direction, Vector(-1, 2, 0).normalized(), 7)
+        # Transforming a direction must leave the matrix intact for points.
+        self.assertEqual(Vector().transform(matrix), Vector(offset, offset, 0))
+
     def test_intersect(self):
         v1 = Vector(1, 2, 3)
         self.assertAlmostEqual(v1 & Vector(1, 2, 3), (1, 2, 3), 5)
