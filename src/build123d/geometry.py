@@ -1641,9 +1641,8 @@ class Color:
                 alpha = a
             case (hexa, a) if isinstance(hexa, int) and isinstance(a, (float, int)):
                 red, green, blue = Color._rgb_from_int(hexa)
-                if a != 1:
-                    # alpha == 1 is special case as default, don't divide
-                    alpha = a / 0xFF
+                # int alpha is 0-255; float alpha is 0.0-1.0 and used as-is
+                alpha = a / 0xFF if isinstance(a, int) else a
             case (red, green, blue, alpha) if all(
                 isinstance(c, (int, float)) for c in (red, green, blue, alpha)
             ):
