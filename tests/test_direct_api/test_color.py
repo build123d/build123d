@@ -114,6 +114,26 @@ def test_overload_rgba(color, expected):
         pytest.param(
             Color(color_code=0x000000), (0, 0, 0, 1), id="kw black color_code"
         ),
+        pytest.param(
+            Color(0xFF0000, 0.5), (1, 0, 0, 0.5), id="color_code + float alpha"
+        ),
+        pytest.param(
+            Color(0xFF0000, alpha=0.5),
+            (1, 0, 0, 0.5),
+            id="color_code + kw float alpha",
+        ),
+        pytest.param(
+            Color((0xFF0000, 0.5)), (1, 0, 0, 0.5), id="tuple color_code + float alpha"
+        ),
+        pytest.param(
+            Color(0xFF0000, 1.0), (1, 0, 0, 1), id="color_code + float alpha 1.0"
+        ),
+        pytest.param(
+            Color(0xFF0000, 1), (1, 0, 0, 1 / 255), id="color_code + int alpha 1"
+        ),
+        pytest.param(
+            Color(0xFF0000, 255), (1, 0, 0, 1), id="color_code + int alpha 255"
+        ),
     ],
 )
 def test_overload_hex(color, expected):
