@@ -46,6 +46,7 @@ from build123d import (
 from build123d.exporters import ColorIndex, ExportSVG, ExportDXF, Drawing, LineType
 import ezdxf
 from ezdxf.colors import RGB
+from nanocct.BRep import BRep_Builder
 
 
 class ExportersTestCase(unittest.TestCase):
@@ -413,6 +414,23 @@ class ExportersValidationTestCase(unittest.TestCase):
         with patch.object(Edge, "to_splines", lambda self, **kwargs: self):
             with self.assertRaisesRegex(ValueError, "Surprising Bézier of degree 5"):
                 ExportSVG()._bspline_segments(edge, False)
+
+
+class ExportPointEdgesTestCase(unittest.TestCase):
+    """Hidden line removal can return an edge whose first parameter is its last"""
+
+    def test_point_edge(self):
+        """A point is neither drawn nor replaced by the rest of its curve"""
+        for edge in (
+            Edge.make_bezier((0, 0), (0, -4), (-3, -7)),
+            Edge.make_circle(5),
+        ):
+            BRep_Builder().Range(edge.wrapped, 0.3, 0.3)
+            with self.subTest(type=edge.geom_type):
+                self.assertEqual(ExportSVG()._edge_segments(edge, False), [])
+                dxf = ExportDXF()
+                dxf.add_shape(edge)
+                self.assertEqual(len(dxf._modelspace), 0)
 
 
 @pytest.mark.parametrize(

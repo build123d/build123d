@@ -462,6 +462,16 @@ class Export2D:
         Unit.M: 0.00254,
     }
 
+    @staticmethod
+    def _is_point(edge: Edge) -> bool:
+        """Whether an edge starts and ends at the same parameter of its curve.
+
+        Hidden line removal can return such an edge. OCCT fails to convert it, or
+        returns the rest of its curve."""
+        curve = edge.geom_adaptor()
+        span = curve.LastParameter() - curve.FirstParameter()
+        return span < Export2D.PARAMETRIC_TOLERANCE
+
 
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
@@ -883,6 +893,8 @@ class ExportDXF(Export2D):
     }
 
     def _convert_edge(self, edge: Edge, attribs: dict):
+        if self._is_point(edge):
+            return
         geom_type = edge.geom_type
         convert = self._CONVERTER_LOOKUP.get(geom_type, ExportDXF._convert_other)
         convert(self, edge, attribs)
@@ -1432,6 +1444,9 @@ class ExportSVG(Export2D):
     # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
     def _bspline_segments(self, edge: Edge, reverse: bool) -> list[PathSegment]:
+        if self._is_point(edge):
+            return []
+
         # This reduces the B-Spline to degree 3, generally adding
         # poles and knots to approximate the original.
         # This also will convert basically any edge into a B-Spline.
