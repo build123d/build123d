@@ -104,7 +104,7 @@ class TestPlaneOffset2d(unittest.TestCase):
 
     def test_parts_closes_holes_and_vanishes(self):
         parts = dumbbell().offset_2d(-0.4)
-        self.assertEqual(len(parts), 2)  # the planar offset operation fails here
+        self.assertEqual(len(parts), 2)
         self.assertAlmostEqual(parts[0].area, parts[1].area, 5)
         holed = (Rectangle(8, 5) - Circle(1)).face()
         (closed,) = holed.offset_2d(1.2)
@@ -115,6 +115,33 @@ class TestPlaneOffset2d(unittest.TestCase):
             holed.offset_2d(-3)
         with self.assertRaisesRegex(ValueError, "nothing is left"):
             Circle(2).face().offset_2d(-2.5)
+
+    def test_a_hole_the_kernel_loses(self):
+        """A hole whose corners the kernel cannot mitre, or returns nothing for, is
+        not taken for one that has closed up, which would fill it in: arcs say
+        whether it has"""
+        holed = (Rectangle(10, 10) - Rectangle(6, 0.8)).face()
+        kernel_offset = uv_offset._kernel_offset
+        for lost in (None, []):
+
+            def lose_hole(wire, distance, kind):
+                if distance < 0 and kind != Kind.ARC:
+                    return lost
+                return kernel_offset(wire, distance, kind)
+
+            with (
+                self.subTest(lost=lost),
+                mock.patch.object(uv_offset, "_kernel_offset", lose_hole),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "2D offset failed"):
+                    holed.offset_2d(0.38, Kind.INTERSECTION)
+                (closed,) = holed.offset_2d(0.5, Kind.INTERSECTION)
+                self.assertEqual(len(closed.inner_wires()), 0)
+
+    def test_a_grown_face_is_never_gone(self):
+        with mock.patch.object(uv_offset, "_kernel_offset", return_value=[]):
+            with self.assertRaisesRegex(RuntimeError, "2D offset failed"):
+                Rectangle(4, 4).face().offset_2d(1, Kind.INTERSECTION)
 
     def test_an_outline_that_closes_on_itself(self):
         """A C grown until its ends meet is a ring, with the gap in its middle

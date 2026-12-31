@@ -1575,10 +1575,22 @@ def _offset_wire(wire: Wire, distance: float, kind: Kind) -> list[Wire]:
         # the kernel's offset goes wrong on a wire of a single edge
         wire = Wire([edges[0].trim(0.0, 0.5), edges[0].trim(0.5, 1.0)])
     offset_wires = _kernel_offset(wire, distance, kind)
-    if offset_wires is None:
-        # What a wire encloses reaches at least its area over its length
-        # from the wire, and shrunk by less than that it cannot have gone
-        if distance > 0 or _region(wire).area > -distance * wire.length:
+    if not offset_wires:
+        if distance > 0:
+            gone = False
+        elif kind != Kind.ARC:
+            # With these corners the kernel fails on some outlines, and returns
+            # nothing for others, though something is left. Arcs leave the most,
+            # so nothing is left only when they leave nothing.
+            gone = _kernel_offset(wire, distance, Kind.ARC) == []
+        else:
+            # What a wire encloses reaches at least its area over its length
+            # from the wire, and shrunk by less than that it cannot have gone
+            gone = (
+                offset_wires is not None
+                or _region(wire).area <= -distance * wire.length
+            )
+        if not gone:
             raise RuntimeError(f"2D offset failed with distance {distance}")
         return []  # shrunk to nothing
     if distance > 0 and kind != Kind.ARC:
