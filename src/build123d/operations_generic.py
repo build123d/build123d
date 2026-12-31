@@ -745,6 +745,50 @@ OffsetType: TypeAlias = Edge | Face | Solid | Compound
 """Type of objects which can be offset"""
 
 
+def _offset_region(
+    outline: Wire, amount: float, kind: Kind, min_edge_length: float | None
+) -> list[Face]:
+    """The planar faces that the region within a closed wire becomes when it is
+    grown by ``amount``, or shrunk for a negative one; none if nothing is left
+
+    Shrinking can part the region into several, none of them with a hole.
+    Growing keeps it in one piece, but it can close on itself round a gap, as a
+    C does: the largest wire is then its outline and each other one a gap.
+
+    Raises:
+        RuntimeError: the kernel failed, or returned nothing where something
+            is left
+    """
+    try:
+        # pylint: disable-next=protected-access
+        wires = outline._offset_2d_wires(amount, kind=kind)
+        if min_edge_length is not None:
+            wires = ShapeList(w.fix_degenerate_edges(min_edge_length) for w in wires)
+        # What is shrunk to exactly nothing can come back as a wire round no area
+        faces = [
+            face
+            for face, wire in ((Face(wire), wire) for wire in wires)
+            if face.area > TOLERANCE * wire.length
+        ]
+    except RuntimeError:  # includes every kernel failure
+        if amount >= 0 or kind == Kind.ARC:
+            raise
+        faces = []
+    # With corners that are not arcs the kernel fails on some outlines, and
+    # returns nothing for others, though something is left. Arcs leave the most,
+    # so nothing is left only when they leave nothing.
+    if not faces and (
+        amount >= 0
+        or kind != Kind.ARC
+        and _offset_region(outline, amount, Kind.ARC, min_edge_length)
+    ):
+        raise RuntimeError(f"2D offset failed with distance {amount}")
+    if amount > 0 and len(faces) > 1:
+        largest, *gaps = sorted(faces, key=lambda face: face.area, reverse=True)
+        return [Face(largest.outer_wire(), [gap.outer_wire() for gap in gaps])]
+    return faces
+
+
 def offset(
     objects: OffsetType | Iterable[OffsetType] | None = None,
     amount: float = 0,
@@ -763,6 +807,11 @@ def offset(
     The kind parameter controls the shape of the transitions. For Solid
     objects, the openings parameter allows selected faces to be open, like
     a hollow box with no lid.
+
+    The offset of a flat Face can have another number of pieces, and all of them
+    are returned: a Face can part as it shrinks, a hole can part or close up as
+    the Face grows, and a Face that nearly closes on itself, as a C does, gains a
+    hole when it does. An Edge or Wire has to give a single wire.
 
     A Face that is not planar is offset within its own surface, as
     :meth:`Face.offset_2d <topology.Face.offset_2d>` describes: its boundary
@@ -787,6 +836,8 @@ def offset(
     Raises:
         ValueError: missing objects
         ValueError: Invalid object type
+        RuntimeError: nothing is left of a planar Face, an Edge or a Wire, the
+            kernel could not offset it, or an Edge or Wire gives several wires
         ValueError: a non-planar Face cannot be offset as asked: nothing is
             left of it, ``kind`` is not available on its surface, or it or
             its offset reaches the apex of a cone or a pole
@@ -828,37 +879,34 @@ def offset(
             # a curved face is offset within its own surface
             new_faces.extend(face.offset_2d(amount, kind=kind))
             continue
-        outer_wire = face.outer_wire().offset_2d(amount, kind=kind)
-        if min_edge_length is not None:
-            outer_wire = outer_wire.fix_degenerate_edges(min_edge_length)
-        inner_wires = []
+        regions = _offset_region(face.outer_wire(), amount, kind, min_edge_length)
+        if not regions:
+            raise RuntimeError(f"nothing is left of the face offset by {amount}")
+        holes = []
         for inner_wire in face.inner_wires():
             try:
-                offset_wire = inner_wire.offset_2d(-amount, kind=kind)
-                if min_edge_length is not None:
-                    inner_wires.append(
-                        offset_wire.fix_degenerate_edges(min_edge_length)
-                    )
-                else:
-                    inner_wires.append(offset_wire)
-            except RuntimeError:  # includes every kernel failure
-                pass
+                holes += _offset_region(inner_wire, -amount, kind, min_edge_length)
+            except RuntimeError as error:
+                # without the hole the face would be filled in
+                raise RuntimeError(
+                    f"an offset of {amount} with {kind} failed on a hole of the face"
+                    + ("" if kind == Kind.ARC else ", Kind.ARC may work")
+                ) from error
 
-        # inner wires may go beyond the outer wire so subtract faces
-        new_face = Face(outer_wire)
-        if (new_face.normal_at() - face.normal_at()).length > 0.001:
-            new_face = -new_face  # pylint: disable=invalid-unary-operand-type
-        if inner_wires:
-            inner_faces = [Face(w) for w in inner_wires]
-            subtraction = new_face.cut(*inner_faces)
-            if isinstance(subtraction, Compound):
-                new_faces.extend(subtraction.faces())
-            elif isinstance(subtraction, ShapeList):
-                new_faces.extend(subtraction)
+        for new_face in regions:
+            if (new_face.normal_at() - face.normal_at()).length > 0.001:
+                new_face = -new_face  # pylint: disable=invalid-unary-operand-type
+            if holes:
+                # holes may go beyond the outline so subtract faces
+                subtraction = new_face.cut(*holes)
+                if isinstance(subtraction, Compound):
+                    new_faces.extend(subtraction.faces())
+                elif isinstance(subtraction, ShapeList):
+                    new_faces.extend(subtraction)
+                else:
+                    new_faces.append(subtraction)
             else:
-                new_faces.append(subtraction)
-        else:
-            new_faces.append(new_face)
+                new_faces.append(new_face)
     if edges:
         if len(edges) == 1 and edges[0].geom_type == GeomType.LINE:
             # The line itself is offset, not a copy made from its ends: its

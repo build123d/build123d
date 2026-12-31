@@ -45,6 +45,12 @@ def _assertTupleAlmostEquals(self, expected, actual, places, msg=None):
 unittest.TestCase.assertTupleAlmostEquals = _assertTupleAlmostEquals
 
 
+def waisted(end: float, bar: float) -> Sketch:
+    """Two squares joined by a bar that is narrower than they are"""
+    square = Rectangle(end, end)
+    return Pos(-7, 0) * square + Rectangle(10, bar) + Pos(7, 0) * square
+
+
 class _TestBuilder(Builder):
     @property
     def _obj(self):
@@ -853,6 +859,118 @@ class OffsetTests(unittest.TestCase):
         sk2 = offset(sk, -2, kind=Kind.INTERSECTION)
         self.assertEqual(len(sk2.faces()), 2)
         self.assertAlmostEqual(sk2.area, 2 * 16 * 5.5, 5)
+
+    def test_offset_face_whose_hole_parts(self):
+        # growing the face by 1 closes the 1 wide slot of the hole and leaves
+        # its two ends, each shrunk from 4x4 to 2x2
+        plate = Rectangle(30, 10) - waisted(4, 1)
+        for plane in (Plane.XY, Plane.XZ, Plane.YZ.offset(3)):
+            for min_edge_length in (None, 0.01):
+                with self.subTest(plane=plane, min_edge_length=min_edge_length):
+                    grown = offset(
+                        plane * plate,
+                        1,
+                        kind=Kind.INTERSECTION,
+                        min_edge_length=min_edge_length,
+                    )
+                    self.assertEqual(len(grown.faces()), 1)
+                    self.assertEqual(len(grown.face().inner_wires()), 2)
+                    self.assertAlmostEqual(grown.area, 32 * 12 - 2 * 2 * 2, 5)
+                    self.assertTrue(grown.is_valid)
+
+        with BuildSketch() as sketch:
+            insert(plate)
+            offset(amount=1, kind=Kind.INTERSECTION)
+        self.assertAlmostEqual(sketch.sketch.area, 32 * 12 - 2 * 2 * 2, 5)
+
+    def test_offset_face_whose_hole_closes_up_exactly(self):
+        # by 2 the ends of the hole shrink to points, which are no holes
+        plate = Rectangle(30, 10) - waisted(4, 1)
+        for min_edge_length in (None, 0.01):
+            grown = offset(
+                plate, 2, kind=Kind.INTERSECTION, min_edge_length=min_edge_length
+            )
+            self.assertEqual(len(grown.face().inner_wires()), 0)
+            self.assertAlmostEqual(grown.area, 34 * 14, 5)
+            self.assertTrue(grown.is_valid)
+
+    def test_offset_face_parts(self):
+        # Issue #800: shrinking by 1 leaves nothing of the 1 wide bar
+        for plane in (Plane.XY, -Plane.XY, Plane.XZ):
+            with self.subTest(plane=plane):
+                shrunk = offset(plane * waisted(4, 1), -1, kind=Kind.INTERSECTION)
+                self.assertEqual(len(shrunk.faces()), 2)
+                self.assertAlmostEqual(shrunk.area, 2 * 2 * 2, 5)
+                for face in shrunk.faces():
+                    self.assertAlmostEqual(face.normal_at(), plane.z_dir, 5)
+        two_discs = Circle(2) + Pos(3.9, 0) * Circle(2)
+        self.assertEqual(len(offset(two_discs, -0.5).faces()), 2)
+
+    def test_offset_face_closes_on_itself(self):
+        # a ring with a 1 wide mouth, which closes when it is grown by 1
+        letter_c = Rectangle(10, 10) - Rectangle(6, 6) - Pos(4, 0) * Rectangle(2, 1)
+        ring = offset(letter_c, 1, kind=Kind.INTERSECTION)
+        self.assertEqual(len(ring.face().inner_wires()), 1)
+        self.assertAlmostEqual(ring.area, 12**2 - 4**2, 5)
+        # and as a hole: what it closes round is an island
+        plate = Rectangle(20, 20) - letter_c
+        shrunk = offset(plate, -1, kind=Kind.INTERSECTION)
+        self.assertEqual(len(shrunk.faces()), 2)
+        self.assertAlmostEqual(shrunk.area, 18**2 - (12**2 - 4**2), 5)
+
+    def test_offset_face_nothing_left(self):
+        with self.assertRaisesRegex(RuntimeError, "nothing is left"):
+            offset(Circle(1), -5)
+        with self.assertRaisesRegex(RuntimeError, "nothing is left"):
+            offset(Rectangle(10, 4), -2)  # exactly to a line
+
+    def test_offset_face_hole_the_kernel_loses(self):
+        # A hole the kernel fails on, or returns nothing for, is not taken for one
+        # that has closed up, which would fill it in. Arcs say whether it has.
+        plate = Rectangle(10, 10) - Rectangle(4, 4)
+        offset_2d_wires = Wire._offset_2d_wires
+
+        def failing(*_):
+            raise RuntimeError("2D offset failed")
+
+        def returning_nothing(*_):
+            return ShapeList()
+
+        for lose in (failing, returning_nothing):
+            lost = [Kind.INTERSECTION]
+
+            def lose_hole(wire, distance, kind=Kind.ARC, **kwargs):
+                if wire.length < 40 and kind in lost:
+                    return lose(wire)
+                return offset_2d_wires(wire, distance, kind=kind, **kwargs)
+
+            with patch.object(Wire, "_offset_2d_wires", lose_hole):
+                for amount in (0.5, 1.5, -0.5):
+                    with self.subTest(lose=lose.__name__, amount=amount):
+                        with self.assertRaisesRegex(RuntimeError, "Kind.ARC may work"):
+                            offset(plate, amount, kind=Kind.INTERSECTION)
+                closed = offset(plate, 3, kind=Kind.INTERSECTION)
+                self.assertEqual(len(closed.face().inner_wires()), 0)
+                lost.append(Kind.ARC)
+                if lose is failing:
+                    with self.assertRaisesRegex(RuntimeError, "on a hole of the face"):
+                        offset(plate, 0.5)
+
+    def test_offset_face_outline_the_kernel_loses(self):
+        # nothing is only said to be left of a face that shrinks
+        with patch.object(Wire, "_offset_2d_wires", return_value=ShapeList()):
+            with self.assertRaisesRegex(RuntimeError, "2D offset failed"):
+                offset(Rectangle(4, 4), 1)
+            with self.assertRaisesRegex(RuntimeError, "nothing is left"):
+                offset(Rectangle(4, 4), -3)
+
+    def test_offset_line_of_several_wires(self):
+        # make_face would use one of them, so a line that parts is an error
+        outline = waisted(4, 1).face().outer_wire()
+        with self.assertRaisesRegex(RuntimeError, "Multiple Wires generated"):
+            offset(outline, -1, kind=Kind.INTERSECTION)
+        with self.assertRaisesRegex(RuntimeError, "Nothing is left"):
+            offset(Wire.make_circle(1), -5)
 
     def test_offset_face_with_min_length(self):
         c = Circle(0.5)

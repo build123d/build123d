@@ -489,6 +489,19 @@ class TestMixin1D(unittest.TestCase):
         h_perimeter = Compound.make_text("h", font_size=10).wire()
         with self.assertRaises(RuntimeError):
             h_perimeter.offset_2d(-1)
+        with self.assertRaisesRegex(RuntimeError, "Nothing is left"):
+            Wire.make_rect(1, 1).offset_2d(-1)
+        waisted = Wire.make_polygon(
+            [(0, 0), (4, 0), (4, 1.5), (8, 1.5), (8, 0), (12, 0)]
+            + [(12, 4), (8, 4), (8, 2.5), (4, 2.5), (4, 4), (0, 4)]
+        )
+        with self.assertRaisesRegex(RuntimeError, "Multiple Wires generated"):
+            waisted.offset_2d(-1)
+        almost_closed = Wire.make_polygon(
+            [(4, 0.5), (4, 4), (-4, 4), (-4, -4), (4, -4), (4, -0.5)], close=False
+        )
+        with self.assertRaisesRegex(RuntimeError, "2 wires, whose LEFT side"):
+            almost_closed.offset_2d(0.8, side=Side.LEFT)
 
         # Test for returned Edge - can't find a way to do this
         # base_edge = Edge.make_circle(10, start_angle=40, end_angle=50)
