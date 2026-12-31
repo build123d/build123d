@@ -506,6 +506,10 @@ def chamfer(
                 target = Wire([])  # empty wire
             else:
                 target = Wire(target.wrapped)
+        elif isinstance(target, Edge):
+            # a lone edge has ends and no corners: as a wire of one edge its
+            # ends are left out below and it comes back as it is
+            target = Wire([target])
         else:
             target = target.wires()[0]
 
@@ -654,6 +658,10 @@ def fillet(
                 target = Wire([])  # empty wire
             else:
                 target = Wire(target.wrapped)
+        elif isinstance(target, Edge):
+            # a lone edge has ends and no corners: as a wire of one edge its
+            # ends are left out below and it comes back as it is
+            target = Wire([target])
         else:
             target = target.wires()[0]
 

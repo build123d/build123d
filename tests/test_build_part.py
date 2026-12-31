@@ -1695,6 +1695,13 @@ class TestSection(unittest.TestCase):
         self.assertAlmostEqual(sec.face().edge().radius, 10, 5)
         self.assertAlmostEqual(sec.face().center(), (-100, 100, 0), 5)
 
+    def test_plane_origin_beside_the_object(self):
+        """A plane has no edge: where its origin lies does not change the cut."""
+        for beside in (0, 1, 2, 50):
+            with self.subTest(beside=beside):
+                sec = section(Box(0.5, 0.5, 0.5), Plane((0, beside, 0)))
+                self.assertAlmostEqual(sec.area, 0.25, 5)
+
     def test_default_plane_from_context(self):
         with BuildPart() as bp:
             Sphere(10)
