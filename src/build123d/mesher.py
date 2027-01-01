@@ -533,7 +533,7 @@ class Mesher:
             list[Shape]: build123d shapes extracted from mesh file
         """
         file_name = fsdecode(file_name)
-        _, input_file_extension = os.path.splitext(file_name)
+        input_file_extension = os.path.splitext(file_name)[1].lower()
         if input_file_extension not in [".3mf", ".stl"]:
             raise ValueError(f"Unknown file format {input_file_extension}")
         reader = self.model.QueryReader(input_file_extension[1:])
@@ -574,7 +574,7 @@ class Mesher:
             ValueError: Unknown file format - must be 3mf or stl
         """
         file_name = fsdecode(file_name)
-        _, output_file_extension = os.path.splitext(file_name)
+        output_file_extension = os.path.splitext(file_name)[1].lower()
         if output_file_extension not in [".3mf", ".stl"]:
             raise ValueError(f"Unknown file format {output_file_extension}")
         writer = self.model.QueryWriter(output_file_extension[1:])

@@ -448,6 +448,16 @@ def test_in_memory_mesher(file_type):
     assert stream.getbuffer().nbytes > 0
 
 
+@pytest.mark.parametrize("file_name", ["part.STL", "part.3MF"])
+def test_mesher_upper_case_extension(tmp_path, file_name):
+    exporter = Mesher()
+    exporter.add_shape(Solid.make_box(1, 1, 1))
+    exporter.write(tmp_path / file_name)
+    assert [path.name for path in tmp_path.iterdir()] == [file_name]
+    (box,) = Mesher().read(tmp_path / file_name)
+    assert box.volume == pytest.approx(1)
+
+
 def test_in_memory_mesher_invalid_file_type():
     stream = BytesIO()
     exporter = Mesher()
