@@ -25,7 +25,9 @@ license:
     limitations under the License.
 
 """
+
 import pytest
+
 pytest.importorskip("vtk")
 
 import unittest
@@ -43,9 +45,13 @@ class TestVTKPolyData(unittest.TestCase):
 
     def test_to_vtk_poly_data(self):
         # Generate VTK data
-        vtk_data = to_vtk_poly_data(
-            self.object_under_test, tolerance=0.1, angular_tolerance=0.2, normals=True
-        )
+        with self.assertWarns(DeprecationWarning):
+            vtk_data = to_vtk_poly_data(
+                self.object_under_test,
+                tolerance=0.1,
+                angular_tolerance=0.2,
+                normals=True,
+            )
 
         # Verify the result is of type vtkPolyData
         self.assertIsInstance(vtk_data, vtkPolyData)
@@ -80,7 +86,10 @@ class TestVTKPolyData(unittest.TestCase):
     def test_empty_shape(self):
         # Test handling of empty shape
         empty_object = Solid()  # Create an empty object
-        with self.assertRaises(ValueError) as context:
+        with (
+            self.assertRaises(ValueError) as context,
+            self.assertWarns(DeprecationWarning),
+        ):
             to_vtk_poly_data(empty_object)
 
         self.assertEqual(str(context.exception), "Cannot convert an empty shape")

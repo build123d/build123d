@@ -114,10 +114,31 @@ def test_overload_rgba(color, expected):
         pytest.param(
             Color(color_code=0x000000), (0, 0, 0, 1), id="kw black color_code"
         ),
+        pytest.param(
+            Color(0xFF0000, 1), (1, 0, 0, 1 / 0xFF), id="color_code + alpha 1"
+        ),
+        pytest.param(Color(0xFF0000, 0xFF), (1, 0, 0, 1), id="color_code + alpha 0xFF"),
     ],
 )
 def test_overload_hex(color, expected):
     np.testing.assert_allclose(tuple(color), expected, 1e-5)
+
+
+@pytest.mark.parametrize(
+    "args, kwargs",
+    [
+        pytest.param((0xFF0000, 0.5), {}, id="float alpha"),
+        pytest.param((0xFF0000, 1.0), {}, id="float alpha 1.0"),
+        pytest.param((0xFF0000,), {"alpha": 0.5}, id="kw float alpha"),
+        pytest.param(((0xFF0000, 0.5),), {}, id="tuple float alpha"),
+        pytest.param((), {"color_code": 0xFF0000, "alpha": 127.5}, id="kw color_code"),
+    ],
+)
+def test_hex_alpha_is_an_integer(args, kwargs):
+    """The alpha of a color code is on the 0x00 to 0xFF scale, so a float, which
+    is on the 0.0 to 1.0 scale of the other forms, is refused"""
+    with pytest.raises(TypeError, match="must be an integer"):
+        Color(*args, **kwargs)
 
 
 @pytest.mark.parametrize(

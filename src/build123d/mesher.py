@@ -93,6 +93,7 @@ from uuid import UUID
 import nanocct.TopAbs as ta
 import numpy as np
 from lib3mf import Lib3MF
+from nanocct.BOPAlgo import BOPAlgo_BuilderSolid
 from nanocct.BRepBuilderAPI import (
     BRepBuilderAPI_Copy,
     BRepBuilderAPI_MakeFace,
@@ -103,12 +104,14 @@ from nanocct.BRepBuilderAPI import (
 from nanocct.BRepGProp import BRepGProp
 from nanocct.gp import gp_Pnt
 from nanocct.GProp import GProp_GProps
+from nanocct.NCollection import NCollection_List
 from nanocct.Poly import Poly_MergeNodesTool
 from nanocct.TopAbs import TopAbs_ShapeEnum
 from nanocct.TopExp import TopExp_Explorer
 from nanocct.TopLoc import TopLoc_Location
 from nanocct.TopoDS import (
     TopoDS_Compound,
+    TopoDS_Shape,
     TopoDS_Shell,
 )
 from nanocct import TopoDS
@@ -486,18 +489,29 @@ class Mesher:
             bd_shells = [Shell(occ_sewed_shape)]
 
         outer_shell = max(bd_shells, key=lambda s: math.prod(s.bounding_box().size))
-        inner_shells = [s for s in bd_shells if s is not outer_shell]
 
         # The the shell isn't water tight just return it else create a solid
         if not outer_shell.is_manifold:
             return outer_shell
 
-        solid_builder = BRepBuilderAPI_MakeSolid(outer_shell.wrapped)
-        for inner_shell in inner_shells:
-            solid_builder.Add(inner_shell.wrapped)
-        shape_obj = Solid(solid_builder.Solid())
+        if len(bd_shells) == 1:
+            return Solid(BRepBuilderAPI_MakeSolid(outer_shell.wrapped).Solid())
 
-        return shape_obj
+        # A mesh can hold several bodies, and a body can have voids with more
+        # bodies inside them. The kernel builds the solids from the faces: a
+        # shell wound outwards bounds a body, one wound inwards is a void of
+        # the body around it.
+        faces = NCollection_List[TopoDS_Shape]()
+        for shell in bd_shells:
+            explorer = TopExp_Explorer(shell.wrapped, TopAbs_ShapeEnum.TopAbs_FACE)
+            while explorer.More():
+                faces.Append(explorer.Current())
+                explorer.Next()
+        solid_builder = BOPAlgo_BuilderSolid()
+        solid_builder.SetShapes(faces)
+        solid_builder.Perform()
+        solids = [Solid(TopoDS.Solid(s)) for s in solid_builder.Areas()]
+        return solids[0] if len(solids) == 1 else Compound(solids)
 
     def read(self, file_name: PathLike | str | bytes) -> list[Shape]:
         """read

@@ -793,7 +793,7 @@ class TestSolid(unittest.TestCase):
         arc = Edge.make_tangent_arc((0, 0, 0), (1, 0, 0), (20, 10, 0))
         ell = Wire.make_polygon([(0, 0, 0), (10, 0, 0), (10, 8, 0)], close=False)
         cutter = Solid.make_cylinder(1.5, 6)
-        taper = Solid.make_loft(
+        taper = Solid.loft(
             [Wire.make_rect(4, 4), Wire.make_circle(1, Plane.XY.offset(4))]
         )
         coils = Pos(-20, 0, 0) * Edge.make_helix(4, 12, 20)

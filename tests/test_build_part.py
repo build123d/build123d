@@ -195,32 +195,46 @@ class TestMakeBrakeFormed(unittest.TestCase):
             with BuildLine() as bl:
                 Polyline((0, 0), (5, 6), (10, 1))
                 fillet(bl.vertices(), 1)
-            make_brake_formed(thickness=0.5, station_widths=[1, 2, 3, 4])
+            with self.assertWarns(DeprecationWarning):
+                make_brake_formed(thickness=0.5, station_widths=[1, 2, 3, 4])
         self.assertTrue(bp.part.volume > 0)
         self.assertAlmostEqual(bp.part.bounding_box().max.Z, 4, 2)
         self.assertEqual(len(bp.faces().filter_by(GeomType.PLANE, reverse=True)), 3)
 
         outline = FilletPolyline((0, 0), (5, 6), (10, 1), radius=1)
-        sheet_metal = make_brake_formed(thickness=0.5, station_widths=1, line=outline)
+        with self.assertWarns(DeprecationWarning):
+            sheet_metal = make_brake_formed(
+                thickness=0.5, station_widths=1, line=outline
+            )
         self.assertAlmostEqual(sheet_metal.bounding_box().max.Z, 1, 2)
 
     def test_curve_line(self):
         with BuildLine() as bl:
             FilletPolyline((0, 0), (5, 6), (10, 1), radius=1)
-        sheet_metal = make_brake_formed(thickness=0.5, station_widths=1, line=bl.line)
+        with self.assertWarns(DeprecationWarning):
+            sheet_metal = make_brake_formed(
+                thickness=0.5, station_widths=1, line=bl.line
+            )
         self.assertGreater(sheet_metal.volume, 0)
 
     def test_single_section(self):
         arc = Edge.make_circle(5, start_angle=0, end_angle=60)
-        sheet_metal = make_brake_formed(thickness=0.5, station_widths=1, line=arc)
+        with self.assertWarns(DeprecationWarning):
+            sheet_metal = make_brake_formed(thickness=0.5, station_widths=1, line=arc)
         self.assertGreater(sheet_metal.volume, 0)
 
     def test_invalid_line_type(self):
-        with self.assertRaisesRegex(ValueError, "either a Curve, Edge or Wire"):
+        with (
+            self.assertRaisesRegex(ValueError, "either a Curve, Edge or Wire"),
+            self.assertWarns(DeprecationWarning),
+        ):
             make_brake_formed(thickness=0.5, station_widths=1, line=Vertex(0, 0, 0))
 
     def test_no_line(self):
-        with self.assertRaisesRegex(ValueError, "A line must be provided"):
+        with (
+            self.assertRaisesRegex(ValueError, "A line must be provided"),
+            self.assertWarns(DeprecationWarning),
+        ):
             make_brake_formed(thickness=0.5, station_widths=1)
 
     def test_unsuitable_line(self):
@@ -228,17 +242,26 @@ class TestMakeBrakeFormed(unittest.TestCase):
         with patch(
             "build123d.operations_part.Plane", side_effect=ValueError("not planar")
         ):
-            with self.assertRaisesRegex(ValueError, "line not suitable"):
+            with (
+                self.assertRaisesRegex(ValueError, "line not suitable"),
+                self.assertWarns(DeprecationWarning),
+            ):
                 make_brake_formed(thickness=0.5, station_widths=1, line=outline)
 
     def test_invalid_station_widths_type(self):
         outline = FilletPolyline((0, 0), (5, 6), (10, 1), radius=1)
-        with self.assertRaisesRegex(TypeError, "single number or an iterable"):
+        with (
+            self.assertRaisesRegex(TypeError, "single number or an iterable"),
+            self.assertWarns(DeprecationWarning),
+        ):
             make_brake_formed(thickness=0.5, station_widths=object(), line=outline)
 
     def test_wrong_number_of_station_widths(self):
         outline = FilletPolyline((0, 0), (5, 6), (10, 1), radius=1)
-        with self.assertRaisesRegex(ValueError, r"# vertices in line \(4\)"):
+        with (
+            self.assertRaisesRegex(ValueError, r"# vertices in line \(4\)"),
+            self.assertWarns(DeprecationWarning),
+        ):
             make_brake_formed(thickness=0.5, station_widths=[1, 2], line=outline)
 
 
@@ -1530,7 +1553,7 @@ class TestProjectWorkplane(unittest.TestCase):
 
     def test_invalid_context(self):
         with self.assertRaisesRegex(RuntimeError, "only be used from a BuildPart"):
-            with BuildSketch():
+            with BuildSketch(), self.assertWarns(DeprecationWarning):
                 project_workplane((0, 0, 0), (1, 0, 0), (0, 0, 1), 10)
 
 
@@ -1777,7 +1800,7 @@ class TestThicken(unittest.TestCase):
         loose = [top, sides.sort_by(Axis.X)[-1]]
         self.assertAlmostEqual(thicken(loose, amount=1).volume, 210, 5)
         with BuildPart() as pending:
-            add(loose)
+            insert(loose)
             thicken(amount=1)
         self.assertAlmostEqual(pending.part.volume, 210, 5)
 

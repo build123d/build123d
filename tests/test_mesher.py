@@ -17,7 +17,7 @@ from build123d.objects_part import Box, Cylinder
 from build123d.objects_sketch import Rectangle
 from build123d.operations_part import extrude
 from build123d.topology import Compound, Face, Part, Solid, Wire
-from build123d.geometry import Axis, Color, Location, Plane, Vector, VectorLike
+from build123d.geometry import Axis, Color, Location, Plane, Pos, Vector, VectorLike
 from build123d.joints import RigidJoint
 from build123d.mesher import Mesher
 from nanocct.BRep import BRep_Tool
@@ -366,6 +366,60 @@ class TestHollowImport(unittest.TestCase):
         stl = importer.read(self.tmp_path / "test.stl")
         self.assertTrue(stl[0].is_valid)
         self.assertAlmostEqual(test_shape.volume, stl[0].volume, 0)
+
+
+class TestMultiBodyImport(unittest.TestCase):
+    """A mesh can hold several bodies, beside or inside each other"""
+
+    def read_back(self, shape):
+        export_stl(shape, self.tmp_path / "test.stl")
+        return Mesher().read(self.tmp_path / "test.stl")[0]
+
+    def assert_solids(self, shape, volumes):
+        """The valid solids of shape have these volumes, largest first"""
+        self.assertTrue(shape.is_valid)
+        solids = sorted(shape.solids(), key=lambda s: s.volume, reverse=True)
+        self.assertEqual(len(solids), len(volumes))
+        for solid, volume in zip(solids, volumes):
+            self.assertTrue(solid.is_valid)
+            self.assertAlmostEqual(solid.volume, volume, delta=volume * 0.002)
+
+    def test_bodies_side_by_side(self):
+        plate = Compound([Box(10, 10, 10), Pos(30, 0, 0) * Box(5, 5, 5)])
+        imported = self.read_back(plate)
+        self.assert_solids(imported, [1000, 125])
+        # a boolean reaches the smaller body too
+        without_small = imported - Pos(30, 0, 0) * Box(8, 8, 8)
+        self.assertAlmostEqual(without_small.volume, 1000, 5)
+
+    def test_body_inside_a_void(self):
+        cage = Box(20, 20, 20) - Box(16, 16, 16)
+        loose = Box(10, 10, 10)
+        imported = self.read_back(Compound([cage, loose]))
+        self.assert_solids(imported, [cage.volume, loose.volume])
+        self.assertEqual([len(s.shells()) for s in imported.solids()], [2, 1])
+
+    def test_bodies_nested_twice(self):
+        outer = Box(30, 30, 30) - Box(26, 26, 26)
+        middle = Box(20, 20, 20) - Box(16, 16, 16)
+        inner = Box(10, 10, 10)
+        imported = self.read_back(Compound([outer, middle, inner]))
+        self.assert_solids(imported, [outer.volume, middle.volume, inner.volume])
+
+    def test_body_beside_a_hollow_body(self):
+        hollow = Box(20, 20, 20) - Box(16, 16, 16)
+        beside = Pos(30, 0, 0) * Box(5, 5, 5)
+        imported = self.read_back(Compound([hollow, beside]))
+        self.assert_solids(imported, [hollow.volume, beside.volume])
+
+    def test_two_voids_in_one_body(self):
+        body = (
+            Box(30, 10, 10) - Pos(-8, 0, 0) * Box(4, 4, 4) - Pos(8, 0, 0) * Box(4, 4, 4)
+        )
+        imported = self.read_back(body)
+        self.assertEqual(type(imported), Solid)
+        self.assertEqual(len(imported.shells()), 3)
+        self.assert_solids(imported, [body.volume])
 
 
 class TestImportDegenerateTriangles(unittest.TestCase):

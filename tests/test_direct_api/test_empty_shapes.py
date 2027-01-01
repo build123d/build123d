@@ -445,7 +445,6 @@ class TestEmptyShapeOperations(unittest.TestCase):
             ("mirror", lambda: mirror(Part(), Plane.XY), Part),
             ("scale", lambda: scale(Part(), 2), Part),
             ("split", lambda: split(Part(), Plane.XY), Part),
-            ("project", lambda: project(Face(), Plane.XY), Sketch),
             ("project_to_plane", lambda: project_to_plane(Face(), Plane.XY), Sketch),
             ("section", lambda: section(Part(), Plane.XY), Sketch),
             ("thicken", lambda: thicken(Sketch(), 1), Part),
@@ -461,6 +460,12 @@ class TestEmptyShapeOperations(unittest.TestCase):
                 result = operation()
                 self.assertIsInstance(result, cls)
                 self.assertTrue(result.is_empty)
+
+        # project is deprecated and gives the zero as project_to_plane does
+        with self.assertWarns(DeprecationWarning):
+            result = project(Face(), Plane.XY)
+        self.assertIsInstance(result, Sketch)
+        self.assertTrue(result.is_empty)
 
     def test_operations_that_need_something(self):
         with self.assertRaisesRegex(ValueError, "Nothing to fillet"):

@@ -616,15 +616,15 @@ class Vector:
         """
         # gp_GTrsf.Transforms applies the general transform directly; converting
         # to a gp_Trsf first would reject every matrix that is not a similarity
-        coords = self.wrapped.XYZ()
-        affine_transform.wrapped.Transforms(coords)
+        transform = affine_transform.wrapped
         if is_direction:
-            # a direction has no position: remove the translation by
-            # subtracting where the origin lands
-            origin = gp_XYZ(0.0, 0.0, 0.0)
-            affine_transform.wrapped.Transforms(origin)
-            return Vector(coords - origin).normalized()
-        return Vector(coords)
+            # Adding and then subtracting a large translation loses small components.
+            transform = gp_GTrsf(transform)
+            transform.SetTranslationPart(gp_XYZ(0.0, 0.0, 0.0))
+        coords = self.wrapped.XYZ()
+        transform.Transforms(coords)
+        result = Vector(coords)
+        return result.normalized() if is_direction else result
 
     def rotate(self, axis: Axis, angle: float) -> Vector:
         """Rotate about axis
@@ -1556,7 +1556,11 @@ class Color:
 
         Args:
             color_code (hexadecimal int): 0xRRGGBB
-            alpha (hexadecimal int): 0x00 <= alpha as hex <= 0xFF
+            alpha (hexadecimal int, optional): 0x00 <= alpha as hex <= 0xFF.
+                Defaults to 0xFF
+
+        Raises:
+            TypeError: alpha is not an integer
         """
 
     def __init__(self, *args, **kwargs):
@@ -1630,6 +1634,9 @@ class Color:
         if name:
             color_format = (name, alpha)
         elif color_code is not None:
+            # A color code has an integer alpha, opaque unless one was given
+            if len(args) < 2 and (color_like is not None or "alpha" not in kwargs):
+                alpha = 0xFF
             color_format = (color_code, alpha)
         else:
             color_format = (red, green, blue, alpha)
@@ -1639,11 +1646,14 @@ class Color:
             case (name, a) if isinstance(name, str) and isinstance(a, (float, int)):
                 red, green, blue = Color._rgb_from_str(name)
                 alpha = a
-            case (hexa, a) if isinstance(hexa, int) and isinstance(a, (float, int)):
+            case (hexa, a) if isinstance(hexa, int):
+                if not isinstance(a, int):
+                    raise TypeError(
+                        "The alpha of an integer color code must be an integer "
+                        f"from 0x00 to 0xFF, not {a!r}"
+                    )
                 red, green, blue = Color._rgb_from_int(hexa)
-                if a != 1:
-                    # alpha == 1 is special case as default, don't divide
-                    alpha = a / 0xFF
+                alpha = a / 0xFF
             case (red, green, blue, alpha) if all(
                 isinstance(c, (int, float)) for c in (red, green, blue, alpha)
             ):

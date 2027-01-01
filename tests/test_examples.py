@@ -18,6 +18,11 @@ import sys
 import tempfile
 import unittest
 
+import pytest
+
+# Left out of the default run; select with "pytest -m examples"
+pytestmark = pytest.mark.examples
+
 _examples_dir = Path(os.path.abspath(os.path.dirname(__file__))).parent / "examples"
 _ttt_dir = (
     Path(os.path.abspath(os.path.dirname(__file__))).parent / "docs/challenges/ttt"

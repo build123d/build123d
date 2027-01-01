@@ -1165,7 +1165,7 @@ class TestSweep(unittest.TestCase):
         with self.assertRaises(ValueError):
             sweep(Box(2, 2, 2), line, multisection=True)
         with self.assertRaises(ValueError):
-            sweep(Box(2, 2, 2), line, is_frenet=True)
+            sweep(Box(2, 2, 2), line, frame=SweepFrame.FRENET)
 
         # a cutter goes round the corners of a closed path, here to mill a groove
         tool_path = Pos(0, 0, -4) * Polyline(
@@ -1493,15 +1493,15 @@ class TestProjectToPlane(unittest.TestCase):
         expected = Circle(5) - Circle(2) - Rectangle(2, 20)
         self.assertAlmostEqual(groove.sketch.area, expected.area, 5)
         with BuildPart() as grooved:
-            add(self.knob)
-            add(groove.sketch)
+            insert(self.knob)
+            insert(groove.sketch)
             extrude(amount=50, mode=Mode.INTERSECT)
         self.assertLess(grooved.part.volume, self.knob.volume)
 
     def test_no_objects_projects_the_enclosing_part(self):
         # Nested in a BuildPart, a sketch or line projects the part by default
         with BuildPart() as grooved:
-            add(self.knob)
+            insert(self.knob)
             with BuildSketch() as groove:
                 project_to_plane(workplane=Plane.XY)
                 Rectangle(2, 20, mode=Mode.SUBTRACT)
@@ -1511,7 +1511,7 @@ class TestProjectToPlane(unittest.TestCase):
         self.assertLess(grooved.part.volume, self.knob.volume)
 
         with BuildPart() as housed:
-            add(self.housing)
+            insert(self.housing)
             with BuildLine() as outline:
                 project_to_plane(workplane=Plane.XY)
         self.assertEqual(len(outline.line.edges()), 4)

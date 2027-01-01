@@ -24,7 +24,9 @@ pip install -e ".[docs]"
 
 ## Before submitting a PR
 
-- Run tests with: `python -m pytest -n auto`
+- Run tests with: `python -m pytest -n auto`. This runs the core suite. The
+  slower groups are selected by marker: `-m examples`, `-m docs` or
+  `-m benchmark` for one of them, and `-m ""` for everything, as CI runs it.
 - Check added files' style with: `pylint <path/to/file.py>`
 - Check added files' type annotations with: `mypy <path/to/file.py>`
 - Run black formatter against files' changed: `black <path/to/file.py>`

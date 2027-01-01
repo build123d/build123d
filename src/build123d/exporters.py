@@ -58,7 +58,7 @@ from nanocct.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 from nanocct.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum
 from nanocct.TopExp import TopExp_Explorer
 from nanocct import TopoDS
-from typing_extensions import Self, sentinel
+from typing_extensions import Self, deprecated, sentinel
 
 from build123d.build_enums import Unit, GeomType
 from build123d.geometry import TOLERANCE, Color, ColorLike, Vector, VectorLike
@@ -81,8 +81,22 @@ _INHERIT_COLOR = sentinel("INHERIT_COLOR")
 # ---------------------------------------------------------------------------
 
 
+@deprecated(
+    "Drawing is deprecated and will be removed after build123d v1.0.0; "
+    "use drawing_view instead."
+)
 class Drawing:
-    """A base drawing object"""
+    """A base drawing object
+
+    .. deprecated::
+        Use the ``drawing_view`` method of the shape instead, for example
+        :meth:`~topology.Mixin3D.drawing_view`. It returns each line once,
+        as lines, circles and ellipses where the edges are those, and leaves
+        out edges with no length. ``Drawing(shape, look_from=direction)``
+        becomes ``shape.drawing_view(shape.center() + direction)``, with
+        ``visible`` and ``hidden`` in place of ``visible_lines`` and
+        ``hidden_lines``. This class will be removed after build123d v1.0.0.
+    """
 
     def __init__(
         self,

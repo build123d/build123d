@@ -108,7 +108,8 @@ class ExportersTestCase(unittest.TestCase):
 
     def test_drawing(self):
         part = ExportersTestCase.create_test_part()
-        drawing = Drawing(part)
+        with self.assertWarnsRegex(DeprecationWarning, "use drawing_view"):
+            drawing = Drawing(part)
         ExportersTestCase.drawing_combo_export(
             drawing, str(self.tmp_path / "test-drawing")
         )
@@ -182,7 +183,8 @@ class ExportersTestCase(unittest.TestCase):
                     Circle(4, mode=Mode.SUBTRACT)
             extrude(amount=20, both=True)
             mirror(about=Plane.YZ.offset(25))
-        drawing = Drawing(part.part)
+        with self.assertWarns(DeprecationWarning):
+            drawing = Drawing(part.part)
         ExportersTestCase.drawing_combo_export(
             drawing, str(self.tmp_path / "test-ellipse-rotation")
         )

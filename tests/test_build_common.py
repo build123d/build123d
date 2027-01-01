@@ -476,7 +476,7 @@ class TestBuilder(unittest.TestCase):
         rest are new."""
         with BuildPart() as builder:
             Box(10, 10, 10)
-            add(Box(20, 20, 20), mode=Mode.REPLACE)
+            insert(Box(20, 20, 20), mode=Mode.REPLACE)
             self.assertEqual(len(builder.faces(Select.LAST)), 6)
             self.assertEqual(len(builder.faces(Select.NEW)), 6)
             self.assertEqual(len(builder.solids(Select.NEW)), 1)

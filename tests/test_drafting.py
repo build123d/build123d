@@ -162,7 +162,7 @@ class TestDraftFunctionality(unittest.TestCase):
         )
 
     def test_number_with_units_whole_fraction(self):
-        drawing = Draft(
+        drawing = Drafting(
             unit=Unit.IN, number_display=NumberDisplay.FRACTION, fractional_precision=64
         )
         self.assertEqual(drawing._number_with_units(18 * IN), '18"')

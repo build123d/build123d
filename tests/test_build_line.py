@@ -139,7 +139,7 @@ class BuildLineTests(unittest.TestCase):
         wts = [1.0, 1.0, 2.0, 3.0, 4.0, 2.0, 1.0]
         with BuildLine() as bz:
             b1 = Bezier(*pts, weights=wts)
-        self.assertAlmostEqual(bz.wires()[0].length, 225.98661946375782, 5)
+        self.assertAlmostEqual(bz.wires()[0].length, 225.98213358907, 5)
         self.assertTrue(isinstance(b1, Edge))
 
     def test_bspline(self):
@@ -605,18 +605,20 @@ class BuildLineTests(unittest.TestCase):
     def test_intersecting_line(self):
         with BuildLine():
             l1 = Line((0, 0), (10, 0))
-            l2 = IntersectingLine((5, 10), (0, -1), l1)
+            with self.assertWarns(DeprecationWarning):
+                l2 = IntersectingLine((5, 10), (0, -1), l1)
         self.assertAlmostEqual(l2.length, 10, 5)
 
         l3 = Line((0, 0), (10, 10))
-        l4 = IntersectingLine((0, 10), (1, -1), l3)
+        with self.assertWarns(DeprecationWarning):
+            l4 = IntersectingLine((0, 10), (1, -1), l3)
         self.assertAlmostEqual(l4 @ 1, (5, 5, 0), 5)
         self.assertTrue(isinstance(l4, Edge))
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError), self.assertWarns(DeprecationWarning):
             IntersectingLine((0, 10), (1, 1), l3)
         # lying along the other line is not meeting it at a point
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError), self.assertWarns(DeprecationWarning):
             IntersectingLine((-5, -5), (1, 1), l3)
 
     def test_intersecting_line_is_deprecated(self):

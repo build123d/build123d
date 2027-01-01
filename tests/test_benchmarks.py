@@ -14,6 +14,9 @@ sys.modules["ocp_vscode"] = mock_module
 
 _ = pytest.importorskip("pytest_benchmark")
 
+# Left out of the default run; select with "pytest -m benchmark"
+pytestmark = pytest.mark.benchmark
+
 
 def _read_docs_ttt_code(name):
     checkout_dir = Path(__file__).parent.parent

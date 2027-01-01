@@ -90,6 +90,7 @@ from nanocct.BRepOffset import BRepOffset_MakeOffset
 from nanocct.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
 from nanocct.BRepProj import BRepProj_Projection
 from nanocct.BRepTools import BRepTools, BRepTools_ReShape, BRepTools_WireExplorer
+from nanocct.CPnts import CPnts_AbscissaPoint
 from nanocct.ElCLib import ElCLib
 from nanocct.Extrema import Extrema_ExtPC
 from nanocct.GC import (
@@ -129,8 +130,8 @@ from nanocct.GeomAbs import (
     GeomAbs_G1,
     GeomAbs_G2,
     GeomAbs_JoinType,
+    GeomAbs_Line,
 )
-from nanocct.GeomAdaptor import GeomAdaptor_Curve
 from nanocct.GeomAPI import (
     GeomAPI_Interpolate,
     GeomAPI_PointsToBSpline,
@@ -833,6 +834,177 @@ def _merge_edges(edges: list[Edge], tolerance: float) -> list[Edge]:
     return merged
 
 
+# Relative accuracy that arc lengths are computed to, as a fraction of the
+# length of the stretch of curve being measured
+_ARC_LENGTH_TOLERANCE = 1e-8
+
+# Fewest pieces a curve is cut into before the fixed Gauss rule is checked
+# on them, so that a rule that happens to agree with itself on a long stretch
+# of a tightly curved spline can't end the refinement early
+_ARC_LENGTH_FIRST_PIECES = 4
+
+# Bound on the spans one measurement may be split into
+_ARC_LENGTH_MAX_SPANS = 4096
+
+
+def _arc_length_spans(
+    adaptor: BRepAdaptor_Curve, first: float, last: float
+) -> list[tuple[float, float, float]]:
+    """Split ``[first, last]`` into spans that OCCT measures accurately
+
+    OCCT measures arc length with a Gauss rule whose number of points depends
+    only on the type and degree of the curve, which is off by a few percent on
+    ellipses and tightly curved splines (#1679). OCCT can also refine that rule
+    to a tolerance, but it halves every span at once, which takes thousands of
+    spans near a cusp. Here only the spans whose length changes when they are
+    halved are halved again, until the total is within
+    ``_ARC_LENGTH_TOLERANCE`` of the length, and the fixed rule is then
+    accurate over each of the spans and over any part of one.
+
+    Lines and circles, which OCCT measures exactly, are one span.
+
+    Args:
+        adaptor (BRepAdaptor_Curve): the curve
+        first (float): parameter to measure from
+        last (float): parameter to measure to, not less than ``first``
+
+    Returns:
+        list[tuple[float, float, float]]: the spans in order of parameter, each
+        as the parameters at its ends and its length
+    """
+    if last <= first:
+        return []
+    if adaptor.GetType() in (GeomAbs_Line, GeomAbs_Circle):
+        return [(first, last, GCPnts_AbscissaPoint.Length_s(adaptor, first, last))]
+
+    # The fixed rule is meant for one polynomial piece, so start from those
+    count = adaptor.NbIntervals(GeomAbs_CN)
+    bounds = NCollection_Array1[float](1, count + 1)
+    adaptor.Intervals(bounds, GeomAbs_CN)
+    breaks = [bounds.Value(i) for i in range(2, count + 1)]
+    ends = [first, *(u for u in breaks if first < u < last), last]
+    pieces = -(-_ARC_LENGTH_FIRST_PIECES // (len(ends) - 1))
+    params = [
+        start + (end - start) * i / pieces
+        for start, end in zip(ends, ends[1:])
+        for i in range(pieces)
+    ] + [last]
+    todo = [
+        (start, end, CPnts_AbscissaPoint.Length_s(adaptor, start, end))
+        for start, end in zip(params, params[1:])
+    ]
+    tolerance = _ARC_LENGTH_TOLERANCE * sum(length for *_, length in todo)
+    width = last - first
+
+    # Halve a span until its halves add up to it, depth first in order of
+    # parameter so the spans come out sorted
+    spans: list[tuple[float, float, float]] = []
+    todo.reverse()
+    while todo:
+        start, end, whole = todo.pop()
+        middle = 0.5 * (start + end)
+        left = CPnts_AbscissaPoint.Length_s(adaptor, start, middle)
+        right = CPnts_AbscissaPoint.Length_s(adaptor, middle, end)
+        if (
+            abs(left + right - whole) <= tolerance * (end - start) / width
+            or end - start <= 1e-12 * width
+            or len(spans) + len(todo) >= _ARC_LENGTH_MAX_SPANS
+        ):
+            spans += [(start, middle, left), (middle, end, right)]
+        else:
+            todo += [(middle, end, right), (start, middle, left)]
+    return spans
+
+
+def _arc_length(
+    adaptor: BRepAdaptor_Curve, first: float | None = None, last: float | None = None
+) -> float:
+    """Length of a curve between two parameters, in either order
+
+    Args:
+        adaptor (BRepAdaptor_Curve): the curve
+        first (float | None, optional): one end. Defaults to the curve's first
+            parameter.
+        last (float | None, optional): the other end. Defaults to the curve's
+            last parameter.
+
+    Returns:
+        float: the length, see :func:`_arc_length_spans` for its accuracy
+    """
+    first = adaptor.FirstParameter() if first is None else first
+    last = adaptor.LastParameter() if last is None else last
+    lower, upper = sorted((first, last))
+    return sum(length for *_, length in _arc_length_spans(adaptor, lower, upper))
+
+
+def _param_at_arc_length(
+    adaptor: BRepAdaptor_Curve,
+    start: float,
+    end: float,
+    distance: float,
+    spans: list[tuple[float, float, float]] | None = None,
+) -> float:
+    """Parameter of the point a distance along a curve
+
+    The distance is measured from ``start`` toward ``end``. Lines and circles,
+    which OCCT measures exactly, are left to it. On other curves, past either
+    end the curve is followed with OCCT's own, less accurate, measure, except
+    that a point past ``end`` by no more than the accuracy of the length is
+    taken to be at ``end``.
+
+    Args:
+        adaptor (BRepAdaptor_Curve): the curve
+        start (float): parameter to measure from
+        end (float): parameter to measure toward, either side of ``start``
+        distance (float): the distance, negative to go away from ``end``
+        spans (list[tuple[float, float, float]] | None, optional): the result
+            of :func:`_arc_length_spans` between ``start`` and ``end``, if
+            already known. Defaults to None.
+
+    Returns:
+        float: the parameter
+    """
+    forward = end >= start
+    sign = 1.0 if forward else -1.0
+    if distance < 0 or adaptor.GetType() in (GeomAbs_Line, GeomAbs_Circle):
+        # OCCT measures lines and circles exactly
+        return GCPnts_AbscissaPoint(adaptor, sign * distance, start).Parameter()
+    if spans is None:
+        spans = _arc_length_spans(adaptor, *sorted((start, end)))
+
+    remaining = distance
+    for lower, upper, length in spans if forward else reversed(spans):
+        if remaining <= length:
+            # Within this span the fixed Gauss rule is accurate
+            origin = lower if forward else upper
+            if length <= 0:
+                return origin
+            guess = origin + sign * (upper - lower) * remaining / length
+            solver = CPnts_AbscissaPoint(
+                adaptor, sign * remaining, origin, guess, 1e-13 * (upper - lower)
+            )
+            if solver.IsDone():
+                return solver.Parameter()
+            return GCPnts_AbscissaPoint(adaptor, sign * remaining, origin).Parameter()
+        remaining -= length
+
+    if remaining <= _ARC_LENGTH_TOLERANCE * (distance - remaining):
+        return end
+    return GCPnts_AbscissaPoint(adaptor, sign * remaining, end).Parameter()
+
+
+def _edge_lengths(shape: TopoDS_Shape) -> float:
+    """Total length of the edges of a shape, as :attr:`Mixin1D.length`"""
+    total = 0.0
+    explorer = TopExp_Explorer(shape, ta.TopAbs_EDGE)
+    while explorer.More():
+        topods_edge = TopoDS.Edge(explorer.Current())
+        if not BRep_Tool.Degenerated_s(topods_edge):
+            total += _arc_length(BRepAdaptor_Curve(topods_edge))
+        explorer.Next()
+    return total
+
+
 class Mixin1D(Shape[TOPODS]):
     """Methods to add to the Edge and Wire classes"""
 
@@ -907,10 +1079,8 @@ class Mixin1D(Shape[TOPODS]):
 
     @property
     def length(self) -> float:
-        """Edge or Wire length"""
-        props = GProp_GProps()
-        BRepGProp.LinearProperties_s(self.wrapped, props)
-        return props.Mass()
+        """Edge or Wire length, accurate to about 1e-8 of it or better"""
+        return _edge_lengths(self.wrapped)
 
     @property
     def radius(self) -> float:
@@ -3698,20 +3868,18 @@ class Edge(Mixin1D[TopoDS_Edge]):
             the corresponding OCCT curve parameter and is_forward.
         """
         comp_curve = self.geom_adaptor()
-        length = GCPnts_AbscissaPoint.Length_s(comp_curve)
+        first, last = comp_curve.FirstParameter(), comp_curve.LastParameter()
+        spans = _arc_length_spans(comp_curve, first, last)
+        length = sum(span_length for *_, span_length in spans)
 
         if position_mode == PositionMode.PARAMETER:
             if not self.is_forward:
                 position = 1 - position
-            value = position
+            distance = length * position
         else:
-            if not self.is_forward:
-                position = self.length - position
-            value = position / self.length
+            distance = length - position if not self.is_forward else position
 
-        occt_param = GCPnts_AbscissaPoint(
-            comp_curve, length * value, comp_curve.FirstParameter()
-        ).Parameter()
+        occt_param = _param_at_arc_length(comp_curve, first, last, distance, spans)
         return comp_curve, occt_param, self.is_forward
 
     def merge(
@@ -3863,8 +4031,8 @@ class Edge(Mixin1D[TopoDS_Edge]):
         ).length <= TOLERANCE and not nearest_vertex.is_empty:
             param = BRep_Tool.Parameter_s(nearest_vertex.wrapped, self.wrapped)
             curve_adaptor = BRepAdaptor_Curve(self.wrapped)
-            u_value = GCPnts_AbscissaPoint.Length_s(curve_adaptor, param_min, param)
-            u_value /= GCPnts_AbscissaPoint.Length_s(curve_adaptor)
+            u_value = _arc_length(curve_adaptor, param_min, param)
+            u_value /= _arc_length(curve_adaptor)
             # The length is measured along the curve while position_at measures
             # a reversed edge from its other end
             normalized = u_value if self.is_forward else 1 - u_value
@@ -3888,8 +4056,8 @@ class Edge(Mixin1D[TopoDS_Edge]):
         curve_adaptor = BRepAdaptor_Curve(self.wrapped)
         if curve_adaptor.IsPeriodic():
             param = param_min + ((param - param_min) % curve_adaptor.Period())
-        u_value = GCPnts_AbscissaPoint.Length_s(curve_adaptor, param_min, param)
-        u_value /= GCPnts_AbscissaPoint.Length_s(curve_adaptor)
+        u_value = _arc_length(curve_adaptor, param_min, param)
+        u_value /= _arc_length(curve_adaptor)
         if not self.is_forward:
             u_value = 1 - u_value
 
@@ -4193,19 +4361,21 @@ class Edge(Mixin1D[TopoDS_Edge]):
         start_u = Mixin1D._to_param(self, start, "start")
 
         new_curve = BRep_Tool.Curve_s(self.wrapped)[0]
+        adaptor_curve = self.geom_adaptor()
 
-        # Create an adaptor for the curve
-        adaptor_curve = GeomAdaptor_Curve(new_curve)
-
-        # Find the parameter corresponding to the desired length, walking along
-        # the curve the way the edge is oriented
+        # Find the parameter at the desired length, walking along the curve
+        # the way the edge is oriented, the way length measures it
         parm_start = self.param_at(start_u)
-        abscissa_point = GCPnts_AbscissaPoint(
-            adaptor_curve, length if self.is_forward else -length, parm_start
+        parm_end = _param_at_arc_length(
+            adaptor_curve,
+            parm_start,
+            (
+                adaptor_curve.LastParameter()
+                if self.is_forward
+                else adaptor_curve.FirstParameter()
+            ),
+            length,
         )
-
-        # Get the parameter at the desired length
-        parm_end = abscissa_point.Parameter()
 
         # Trim the curve to the desired length
         first, last = sorted([parm_start, parm_end])
@@ -5295,7 +5465,7 @@ class Wire(Mixin1D[TopoDS_Wire]):
             if closest_topods_edge.Orientation() == TopAbs_Orientation.TopAbs_FORWARD
             else (closest_topods_edge_param, param_max)
         )
-        distance_along_wire = GCPnts_AbscissaPoint.Length_s(curve_adaptor, *param_pair)
+        distance_along_wire = _arc_length(curve_adaptor, *param_pair)
 
         # Find all of the edges prior to the closest edge
         wire_explorer = BRepTools_WireExplorer(self.wrapped)
@@ -5309,9 +5479,7 @@ class Wire(Mixin1D[TopoDS_Wire]):
             if topods_edge.IsEqual(closest_topods_edge):
                 break
             # Add the length of the current edge to the running total
-            distance_along_wire += GCPnts_AbscissaPoint.Length_s(
-                BRepAdaptor_Curve(topods_edge)
-            )
+            distance_along_wire += _arc_length(BRepAdaptor_Curve(topods_edge))
             wire_explorer.Next()
 
         # The explorer follows the wire's orientation while position_at and
@@ -5351,17 +5519,7 @@ class Wire(Mixin1D[TopoDS_Wire]):
             at the given position, the corresponding OCCT parameter on that edge and
             if edge is_forward.
         """
-        # Normalize to absolute distance along the wire
-        if position_mode == PositionMode.PARAMETER:
-            if not self.is_forward:
-                position = 1.0 - position
-            distance = position * self.length
-        else:
-            if not self.is_forward:
-                position = self.length - position
-            distance = position
-
-        # Build ordered edges and cumulative lengths
+        # Build ordered edges and cumulative lengths, measuring each edge once
         self_edges = self.edges()
         edge_lengths = [e.length for e in self_edges]
         cumulative_lengths = []
@@ -5369,6 +5527,16 @@ class Wire(Mixin1D[TopoDS_Wire]):
         for edge_length in edge_lengths:
             total += edge_length
             cumulative_lengths.append(total)
+
+        # Normalize to absolute distance along the wire
+        if position_mode == PositionMode.PARAMETER:
+            if not self.is_forward:
+                position = 1.0 - position
+            distance = position * total
+        else:
+            if not self.is_forward:
+                position = total - position
+            distance = position
 
         # Clamp distance
         if distance <= 0.0:
@@ -5385,9 +5553,8 @@ class Wire(Mixin1D[TopoDS_Wire]):
         target_edge = self_edges[edge_idx]
 
         # Convert local distance to edge fraction
-        local_frac = (
-            0.0 if target_edge.length == 0 else (local_dist / target_edge.length)
-        )
+        target_length = edge_lengths[edge_idx]
+        local_frac = 0.0 if target_length == 0 else local_dist / target_length
 
         # The fraction is measured the way the edge is traversed, which param_at
         # honours for a reversed edge

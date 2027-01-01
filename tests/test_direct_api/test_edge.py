@@ -50,6 +50,7 @@ from build123d.operations_generic import fillet
 from build123d.operations_part import extrude
 from build123d.topology import Curve, Edge, Face, Shell, Wire, Vertex
 from nanocct.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert, BRepBuilderAPI_Sewing
+from scipy.special import ellipe
 
 
 class TestEdge(unittest.TestCase):
@@ -1377,6 +1378,131 @@ class TestEdgeParamAt(unittest.TestCase):
         self.assertAlmostEqual(p0.Y, expected_start.Y, places=5)
         self.assertAlmostEqual(p1.X, expected_end.X, places=5)
         self.assertAlmostEqual(p1.Y, expected_end.Y, places=5)
+
+
+def _cubic_bezier_length(*points: tuple[float, float], upper: float = 1.0) -> float:
+    """Length of a planar cubic Bezier from t = 0 to upper, by Gauss-Legendre
+    quadrature of the derivative over many small pieces, without the kernel"""
+    p = np.array(points, dtype=float)
+    nodes, weights = np.polynomial.legendre.leggauss(16)
+    edges = np.linspace(0.0, upper, 2001)
+    half = np.diff(edges)[:, None] / 2
+    t = (edges[:-1, None] + half * (nodes + 1)).ravel()
+    s = 1 - t
+    derivative = 3 * (
+        np.outer(s * s, p[1] - p[0])
+        + np.outer(2 * s * t, p[2] - p[1])
+        + np.outer(t * t, p[3] - p[2])
+    )
+    speed = np.linalg.norm(derivative, axis=1).reshape(half.shape[0], -1)
+    return float((speed * weights * half).sum())
+
+
+class TestEdgeArcLength(unittest.TestCase):
+    """Arc lengths and the positions measured by them are accurate on ellipses
+    and tightly curved splines, and agree with each other (#1679)"""
+
+    cusp = ((0, 0), (10, 10), (0, 10), (10, 0.5))
+    beziers = (
+        ((0, 0), (5, 0), (5, 10), (10, 10)),
+        ((0, 0), (10, 0), (0, 10), (10, 10)),
+        ((0, 0), (20, 0), (-10, 1), (10, 1)),
+        cusp,
+    )
+
+    def assert_relative(self, value: float, expected: float, rel: float = 1e-8):
+        """value is expected to within rel of it"""
+        self.assertAlmostEqual(value, expected, delta=rel * abs(expected))
+
+    def test_ellipse_length(self):
+        """Ellipses and half turns of them match the elliptic integral"""
+        for major, minor in ((3, 1), (10, 1)):
+            with self.subTest(major=major, minor=minor):
+                perimeter = 4 * major * ellipe(1 - (minor / major) ** 2)
+                ellipse = Edge.make_ellipse(major, minor)
+                self.assert_relative(ellipse.length, perimeter)
+                # Half turns that start anywhere have the same length
+                for start in (0, 90, 37):
+                    arc = Edge.make_ellipse(major, minor, Plane.XY, start, start + 180)
+                    self.assert_relative(arc.length, perimeter / 2)
+
+    def test_ellipse_positions_are_symmetric(self):
+        """Positions on an ellipse fall where its symmetry puts them"""
+        ellipse = Edge.make_ellipse(3, 1)
+        for position, expected in (
+            (0.25, (0, 1, 0)),
+            (0.5, (-3, 0, 0)),
+            (0.75, (0, -1, 0)),
+        ):
+            with self.subTest(position=position):
+                self.assertAlmostEqual(ellipse @ position, expected, 7)
+        self.assert_relative(ellipse.trim(0, 0.5).length, ellipse.trim(0.5, 1).length)
+
+    def test_bezier_length(self):
+        """Bezier lengths match quadrature of the Bezier formula"""
+        for points in self.beziers:
+            with self.subTest(points=points):
+                bezier = Edge.make_bezier(*points)
+                self.assert_relative(bezier.length, _cubic_bezier_length(*points))
+
+    def test_bezier_positions_follow_length(self):
+        """Positions, trims and param_at_point measure what length does"""
+        bezier = Edge.make_bezier(*self.cusp)
+        length = _cubic_bezier_length(*self.cusp)
+        for position in (0.1, 0.35, 0.5, 0.8):
+            with self.subTest(position=position):
+                param = bezier.param_at(position)
+                self.assert_relative(
+                    _cubic_bezier_length(*self.cusp, upper=param), position * length
+                )
+                self.assert_relative(
+                    bezier.trim(0, position).length, position * bezier.length
+                )
+                self.assertAlmostEqual(
+                    bezier.param_at_point(bezier @ position), position, 7
+                )
+
+    def test_trim_to_length_whole_edge(self):
+        """Trimming an edge to its own length gives the whole edge"""
+        for points in self.beziers:
+            for edge in (
+                Edge.make_bezier(*points),
+                Edge.make_bezier(*points).reversed(),
+            ):
+                with self.subTest(points=points, forward=edge.is_forward):
+                    trimmed = edge.trim_to_length(0, edge.length)
+                    self.assert_relative(trimmed.length, edge.length)
+                    self.assertAlmostEqual(trimmed @ 1, edge @ 1, 7)
+
+    def test_trim_to_length_part(self):
+        """A piece trimmed to a length ends where that length runs out"""
+        bezier = Edge.make_bezier(*self.cusp)
+        trimmed = bezier.trim_to_length(0.2, 0.3 * bezier.length)
+        self.assert_relative(trimmed.length, 0.3 * bezier.length)
+        self.assertAlmostEqual(trimmed @ 1, bezier @ 0.5, 7)
+
+    def test_accuracy_is_relative_to_size(self):
+        """Tiny and huge curves are measured as accurately as others"""
+        bezier = Edge.make_bezier(*self.cusp)
+        for factor in (1e-3, 1e3):
+            with self.subTest(factor=factor):
+                scaled = bezier.scale(factor)
+                self.assert_relative(scaled.length, factor * bezier.length)
+                self.assertAlmostEqual(
+                    scaled @ 0.3, (bezier @ 0.3) * factor, delta=1e-8 * factor
+                )
+
+    def test_wire_positions_follow_length(self):
+        """Positions along a wire measure its edges as length does"""
+        ellipse = Edge.make_ellipse(3, 1, Plane.XY, 0, 180)
+        bezier = Edge.make_bezier((-3, 0), (-3, -5), (5, -5), (3, 0))
+        wire = Wire([ellipse, bezier])
+        self.assert_relative(wire.length, ellipse.length + bezier.length)
+        # The end of the elliptical arc is where its share of the length runs out
+        share = ellipse.length / wire.length
+        self.assertAlmostEqual(wire @ share, (-3, 0, 0), 7)
+        self.assertAlmostEqual(wire @ (share / 2), (0, 1, 0), 7)
+        self.assertAlmostEqual(wire.param_at_point(wire @ 0.7), 0.7, 7)
 
 
 if __name__ == "__main__":

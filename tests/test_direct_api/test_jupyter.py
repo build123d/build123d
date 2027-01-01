@@ -44,16 +44,18 @@ class TestJupyter(unittest.TestCase):
     def test_repr_html(self):
         shape = Solid.make_box(1, 1, 1)
 
-        # Test no exception on rendering to html
-        html1 = shape._repr_html_()
+        # Test no exception on rendering to html. The display is built on the
+        # deprecated vtk functions.
+        with self.assertWarns(DeprecationWarning):
+            html1 = shape._repr_html_()
 
         assert "function render" in html1
 
     def test_display_error(self):
-        with self.assertRaises(TypeError):
+        with self.assertRaises(TypeError), self.assertWarns(DeprecationWarning):
             shape_to_html(Vector())
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError), self.assertWarns(DeprecationWarning):
             to_vtkpoly_string("invalid")
 
         with self.assertRaises(ValueError):
