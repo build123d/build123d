@@ -1093,6 +1093,18 @@ class TestSolidDraft(unittest.TestCase):
         self.assertIsInstance(drafted, Solid)
         self.assertNotEqual(drafted.volume, self.box.volume)
 
+    def test_kernel_refusal_raises_draftangleerror(self):
+        """The kernel can fail to build a draft without saying so until it is
+        asked for the result: here the side faces are split by a seam"""
+        with SkipClean():
+            split = (Box(10, 10, 5) + Pos(Z=5) * Box(10, 10, 5)).solid()
+        sides = split.faces().filter_by(Axis.Z, reverse=True)
+        self.assertEqual(len(sides), 8)
+        with self.assertRaises(DraftAngleError) as cm:
+            split.draft(sides, Plane.XY.offset(-2.5), 5)
+        self.assertIsNone(cm.exception.face)
+        self.assertIn("Draft build failed", str(cm.exception))
+
     def test_unsupported_geometry(self):
         """Test that a ValueError is raised on unsupported face geometry"""
         # Create toroidal face to simulate unsupported geometry

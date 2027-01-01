@@ -686,15 +686,18 @@ class TestMixin1D(unittest.TestCase):
         self.assertEqual(vertex.topo_owner, edge)
 
     def test_topo_path_survives_copying(self):
-        """Provenance points outside the copy, so it is carried by reference
-        rather than duplicated along with the shape."""
+        """Provenance points outside the copy, so a copy that shares the
+        geometry carries it by reference rather than duplicating it. A deep
+        copy is new geometry, part of nothing the original was selected from."""
         box = Solid.make_box(1, 1, 1)
         edge = box.faces().sort_by(Axis.X)[-1].edges()[0]
-        for duplicate in (copy.copy(edge), copy.deepcopy(edge)):
-            self.assertEqual(len(duplicate.topo_path), 2)
-            self.assertTrue(
-                all(a is b for a, b in zip(duplicate.topo_path, edge.topo_path))
-            )
+        duplicate = copy.copy(edge)
+        self.assertEqual(len(duplicate.topo_path), 2)
+        self.assertTrue(
+            all(a is b for a, b in zip(duplicate.topo_path, edge.topo_path))
+        )
+        self.assertEqual(copy.deepcopy(edge).topo_path, ())
+        self.assertEqual(len(edge.topo_path), 2)
 
     def test_topo_parent_assignment_replaces_the_path(self):
         box = Solid.make_box(1, 1, 1)

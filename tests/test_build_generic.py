@@ -26,6 +26,7 @@ license:
 
 """
 
+import copy
 import unittest
 import warnings
 from math import asinh, cos, pi, radians, sin, sqrt
@@ -482,6 +483,28 @@ class ChamferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid object dimension"):
             chamfer(mixed.edges()[0], length=0.1)
 
+    def test_edges_must_be_part_of_the_target(self):
+        """The kernel skips an edge that is not in the shape and chamfers the
+        rest, so edges from anywhere else are refused"""
+        box, other = Box(10, 10, 10), Pos(X=20) * Box(10, 10, 10)
+        edges = box.edges().filter_by(Axis.Z)[:1] + other.edges().filter_by(Axis.Z)[:3]
+        with self.assertRaisesRegex(ValueError, "Edges of the shape being chamfered"):
+            chamfer(edges, length=1)
+
+        sketch, other = Rectangle(20, 10), Pos(X=50) * Rectangle(20, 10)
+        vertices = sketch.vertices()[:1] + other.vertices()[:3]
+        with self.assertRaisesRegex(
+            ValueError, "Vertices of the shape being chamfered"
+        ):
+            chamfer(vertices, length=1)
+
+    def test_selection_from_a_relocated_shape(self):
+        """A solid taken out of a part and moved is chamfered where it is"""
+        solid = Pos(X=30) * Box(10, 10, 10).solid()
+        chamfered = chamfer(solid.edges().filter_by(Axis.Z), length=1)
+        self.assertAlmostEqual(chamfered.volume, 1000 - 4 * 5, 5)
+        self.assertAlmostEqual(chamfered.center().X, 30, 5)
+
 
 class FilletTests(unittest.TestCase):
     def test_part_chamfer(self):
@@ -540,6 +563,78 @@ class FilletTests(unittest.TestCase):
         mixed = Compound([Box(1, 1, 1).solid(), Edge.make_line((5, 0), (6, 0))])
         with self.assertRaisesRegex(ValueError, "Invalid object dimension"):
             fillet(mixed.edges()[0], radius=0.1)
+
+    def test_edges_must_be_part_of_the_target(self):
+        """The kernel skips an edge that is not in the shape and rounds the
+        rest, so edges from anywhere else are refused"""
+        box, other = Box(10, 10, 10), Pos(X=20) * Box(10, 10, 10)
+        edges = box.edges().filter_by(Axis.Z)[:1] + other.edges().filter_by(Axis.Z)[:3]
+        with self.assertRaisesRegex(ValueError, "Edges of the shape being filleted"):
+            fillet(edges, radius=1)
+
+        # edges each moved on their own are no longer edges of one shape
+        with self.assertRaisesRegex(ValueError, "Edges of the shape being filleted"):
+            fillet([Pos(X=100) * e for e in box.edges().filter_by(Axis.Z)], radius=1)
+
+        sketch, other = Rectangle(20, 10), Pos(X=50) * Rectangle(20, 10)
+        vertices = sketch.vertices()[:1] + other.vertices()[:3]
+        with self.assertRaisesRegex(ValueError, "Vertices of the shape being filleted"):
+            fillet(vertices, radius=2)
+
+    def test_result_of_an_operation_on_a_selected_solid(self):
+        """A solid taken out of a part and then hollowed or cut is a new shape:
+        its edges are its own, so the fillet keeps the cavity or the hole
+        rather than rounding the part the solid was taken from"""
+        block = Box(60, 40, 25)
+        rounding = 25 * 25 * (4 - pi)  # what a radius of 5 takes off four corners
+
+        hollow = block.solid().hollow(None, -3)
+        self.assertIsNone(hollow.topo_parent)
+        corners = hollow.edges().filter_by(Axis.Z).filter_by(Convexity.CONVEX)
+        self.assertEqual(len(corners), 4)
+        rounded = fillet(corners, radius=5)
+        self.assertEqual(len(rounded.shells()), 2)
+        self.assertAlmostEqual(rounded.volume, hollow.volume - rounding, 5)
+
+        drilled = block.solid() - Cylinder(5, 25)
+        self.assertIsNone(drilled.topo_parent)
+        corners = drilled.edges().filter_by(Axis.Z).filter_by(Convexity.CONVEX)
+        self.assertEqual(len(corners), 4)
+        rounded = fillet(corners, radius=5)
+        self.assertAlmostEqual(rounded.volume, drilled.volume - rounding, 5)
+
+    def test_selection_from_a_relocated_shape(self):
+        """A shape taken out of another and moved is filleted where it is"""
+        solid = Pos(X=30) * Box(10, 10, 10).solid()
+        rounded = fillet(solid.edges().filter_by(Axis.Z), radius=1)
+        self.assertAlmostEqual(rounded.volume, 1000 - 10 * (4 - pi), 5)
+        self.assertAlmostEqual(rounded.center().X, 30, 5)
+
+        face = Pos(X=30) * Rectangle(20, 10).face()
+        rounded = fillet(face.vertices(), radius=2)
+        self.assertAlmostEqual(rounded.area, 200 - 4 * (4 - pi), 5)
+        self.assertAlmostEqual(rounded.center().X, 30, 5)
+
+    def test_selection_from_a_copy_with_new_geometry(self):
+        """A mirrored, scaled or deep copied shape is filleted as itself, not
+        as part of what the original was taken out of"""
+        solid = (Pos(X=30) * Box(10, 10, 10)).solid()
+        for remade, size in (
+            (solid.mirror(Plane.YZ), 1),
+            (solid.scale(2), 2),
+            (copy.deepcopy(solid), 1),
+        ):
+            corners = remade.edges().filter_by(Axis.Z).filter_by(Convexity.CONVEX)
+            self.assertEqual(len(corners), 4)
+            rounded = fillet(corners, radius=size)
+            self.assertAlmostEqual(rounded.volume, size**3 * (1000 - 10 * (4 - pi)), 5)
+            # where the copy is, not where the original part is
+            self.assertAlmostEqual((rounded.center() - remade.center()).length, 0, 5)
+
+        mirrored = (Pos(X=30) * Rectangle(20, 10)).face().mirror(Plane.YZ)
+        rounded = fillet(mirrored.vertices(), radius=2)
+        self.assertAlmostEqual(rounded.area, 200 - 4 * (4 - pi), 5)
+        self.assertAlmostEqual(rounded.center().X, -30, 5)
 
 
 class HexArrayTests(unittest.TestCase):

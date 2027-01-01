@@ -68,7 +68,9 @@ from build123d.objects_sketch import (
     Ellipse,
     Polygon,
     Rectangle,
+    RectangleRounded,
     RegularPolygon,
+    SlotOverall,
     Text,
     Triangle,
 )
@@ -276,6 +278,27 @@ class TestFace(unittest.TestCase):
         face = Face.make_rect(20, 20)
         self.assertIs(face.chamfer_2d(2, 2, []), face)
 
+    def test_chamfer_2d_skips_tangent_vertices(self):
+        """A vertex of the face where two edges meet tangentially has no corner
+        to chamfer, so it is skipped and not refused"""
+        rect = Face.make_rect(20, 10)
+        face = rect.fillet_2d(3, rect.vertices().group_by(Axis.X)[-1])
+        sharp = face.vertices().group_by(Axis.X)[0]
+        tangent = [v for v in face.vertices() if v not in sharp]
+        self.assertEqual((len(sharp), len(tangent)), (2, 4))
+
+        untouched = face.chamfer_2d(2, 2, tangent)
+        self.assertAlmostEqual(untouched.area, face.area, 5)
+        self.assertEqual(len(untouched.edges()), len(face.edges()))
+        chamfered = face.chamfer_2d(2, 2, face.vertices())
+        self.assertAlmostEqual(chamfered.area, face.area - 2 * 0.5 * 2 * 2, 5)
+
+        slot = SlotOverall(20, 10).face()
+        for side in (slot, -slot):
+            untouched = side.chamfer_2d(2, 2, side.vertices())
+            self.assertAlmostEqual(untouched.area, slot.area, 5)
+            self.assertEqual(len(untouched.edges()), len(slot.edges()))
+
     def test_chamfer_2d_reversed_face_keeps_normal(self):
         hole_face = -(Face.make_rect(20, 20) - Face.make_rect(5, 5))
         corner = hole_face.vertices().group_by(Axis.Y)[-1].sort_by(Axis.X)[0]
@@ -321,6 +344,48 @@ class TestFace(unittest.TestCase):
         r = Rectangle(6, 6) - Pos(1, 1) * Circle(2) - Pos(3, 3) * Rectangle(4, 4)
         filleted = r.face().fillet_2d(0.2, r.vertices())
         self.assertEqual(len(filleted.edges().filter_by(GeomType.CIRCLE)), 6)
+
+    def test_fillet_2d_chamfer_2d_take_only_vertices_of_the_face(self):
+        """A vertex of another face is refused, even one at the same place"""
+        face = Face.make_rect(20, 10)
+        twin = Face.make_rect(20, 10)
+        mixed = list(face.vertices()[:1]) + list(twin.vertices()[:3])
+        for vertices in (mixed, list(twin.vertices())):
+            with self.assertRaisesRegex(ValueError, "Vertices of the face"):
+                face.fillet_2d(2, vertices)
+            with self.assertRaisesRegex(ValueError, "Vertices of the face"):
+                face.chamfer_2d(2, 2, vertices)
+
+    def test_fillet_2d_skips_tangent_vertices(self):
+        """A vertex of the face where two edges meet tangentially has no corner
+        to round, so it is skipped and not refused"""
+        rect = Face.make_rect(20, 10)
+        face = rect.fillet_2d(3, rect.vertices().group_by(Axis.X)[-1])
+        sharp = face.vertices().group_by(Axis.X)[0]
+        tangent = [v for v in face.vertices() if v not in sharp]
+        self.assertEqual((len(sharp), len(tangent)), (2, 4))
+
+        self.assertAlmostEqual(face.fillet_2d(2, tangent).area, face.area, 5)
+        rounded = face.fillet_2d(2, face.vertices())
+        self.assertAlmostEqual(rounded.area, face.area - 2 * (4 - math.pi), 5)
+
+    def test_fillet_2d_skips_tangent_vertices_whatever_the_edge_directions(self):
+        """Tangent joins are recognized on reversed edges and reversed faces"""
+        for shape in (SlotOverall(20, 10), RectangleRounded(20, 10, 3)):
+            for side, face in (("as built", shape.face()), ("reversed", -shape.face())):
+                with self.subTest(shape=type(shape).__name__, face=side):
+                    unchanged = face.fillet_2d(2, face.vertices())
+                    self.assertAlmostEqual(unchanged.area, face.area, 5)
+                    self.assertEqual(len(unchanged.edges()), len(face.edges()))
+
+    def test_fillet_2d_skips_the_seam_of_a_round_hole(self):
+        """Every vertex of a plate with a round hole can be given: the hole's
+        seam has no corner and is skipped"""
+        plate = (Rectangle(20, 20) - Circle(4)).face()
+        self.assertEqual(len(plate.vertices()), 5)
+        rounded = plate.fillet_2d(2, plate.vertices())
+        self.assertAlmostEqual(rounded.area, plate.area - 4 * (4 - math.pi), 5)
+        self.assertEqual(len(rounded.inner_wires()), 1)
 
     def test_plane_as_face(self):
         test_face = Face(Plane.XY)

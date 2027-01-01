@@ -86,11 +86,21 @@ def draft(
         faces: Faces to which the draft should be applied.
         neutral_plane: Plane defining the neutral direction and position.
         angle: Draft angle in degrees.
+
+    Raises:
+        ValueError: objects must be Faces
+        ValueError: Draft not supported on a face's geometry
+        ValueError: nothing to draft
+        ValueError: Faces must share one topological parent
+        ValueError: the part must be a single Solid
+        ValueError: Faces must be part of the shape being drafted
+        DraftAngleError: the draft could not be applied
     """
     context: BuildPart | None = BuildPart._get_context("draft")
 
     face_list: ShapeList[Face] = flatten_sequence(faces)
-    assert all(isinstance(f, Face) for f in face_list), "all faces must be of type Face"
+    if not all(isinstance(f, Face) for f in face_list):
+        raise ValueError("draft operation takes only Faces")
     validate_inputs(context, "draft", face_list)
 
     valid_geom_types = {GeomType.PLANE, GeomType.CYLINDER, GeomType.CONE}
@@ -101,14 +111,29 @@ def draft(
             f"{', '.join(set(f.geom_type.name for f in unsupported))}"
         )
 
-    # Check that all the faces are associated with the same Solid
-    topo_parents = set(f.topo_parent for f in face_list if f.topo_parent is not None)
-    if len(topo_parents) != 1:
-        raise ValueError("All faces must share the same topological parent (a Solid)")
-    topo_parent = next(iter(topo_parents))
+    # The shape to draft: the builder's part, or the one the faces came from
+    if context is not None:
+        if not context._obj:
+            raise ValueError("Nothing to draft")
+        topo_parent = context._obj
+    else:
+        # Check that all the faces are associated with the same Solid
+        topo_parents = set(
+            f.topo_parent for f in face_list if f.topo_parent is not None
+        )
+        if len(topo_parents) != 1:
+            raise ValueError(
+                "All faces must share the same topological parent (a Solid)"
+            )
+        topo_parent = next(iter(topo_parents))
     parent_solids = topo_parent.solids()
     if len(parent_solids) != 1:
         raise ValueError("Topological parent must be a single Solid")
+    if not set(face_list) <= set(parent_solids[0].faces()):
+        raise ValueError(
+            "draft operation takes only Faces of the shape being drafted: "
+            "select them all from that shape as it is now"
+        )
 
     # Create the drafted solid
     try:
