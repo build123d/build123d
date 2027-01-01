@@ -23,7 +23,8 @@ Three centres
 ``CenterOf.MASS``
     The balance point: the centre of gravity of a solid of even density, or
     the centroid of a face or a curve. It does not change if the shape is
-    turned.
+    turned. Of a compound the solids are weighed, by area its faces when it has
+    no solids, and by length its edges when it has no faces either.
 
 ``CenterOf.GEOMETRY``
     The middle of the shape measured along the shape itself: the point

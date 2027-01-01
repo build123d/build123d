@@ -65,6 +65,7 @@ from bd_materials import FinishedMaterial
 
 import nanocct.TopAbs as ta
 from nanocct.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from nanocct.BRepGProp import BRepGProp
 from nanocct.Font import Font_SystemFont
 from nanocct.gp import gp_Ax3
 from nanocct.Graphic3d import (
@@ -119,7 +120,6 @@ from .two_d import Face, Shell
 from .utils import (
     _extrude_topods_shape,
     tuplify,
-    unwrapped_shapetype,
 )
 from .zero_d import Vertex
 
@@ -616,7 +616,8 @@ class Compound(Mixin3D[TopoDS_Compound]):
         The center of mass of an assembly is weighted by density when every
         part with volume has a material, its own or one from the assembly it
         is in. Otherwise, and for a Compound without children, mass is taken
-        as volume.
+        as volume. Where there are no solids it is taken as area, that of any
+        shells included, and where there are no faces either as length.
 
         Args:
             center_of (CenterOf, optional): center option. Defaults to CenterOf.MASS.
@@ -632,14 +633,18 @@ class Compound(Mixin3D[TopoDS_Compound]):
         if center_of == CenterOf.GEOMETRY:
             raise ValueError("Center of GEOMETRY is not supported for this object")
         if center_of == CenterOf.MASS:
-            calc_function = Shape.shape_properties_LUT[unwrapped_shapetype(self)]
-            if not calc_function:
-                raise NotImplementedError
-            if calc_function is Shape.shape_properties_LUT[ta.TopAbs_COMPOUND]:
+            if self.solids():
                 properties = self._mass_properties(or_by_volume=True)
             else:
                 properties = GProp_GProps()
-                calc_function(self.wrapped, properties)
+                if self.faces():
+                    BRepGProp.SurfaceProperties_s(self.wrapped, properties)
+                elif self.edges():
+                    BRepGProp.LinearProperties_s(self.wrapped, properties)
+                else:
+                    raise NotImplementedError(
+                        "Vertices have no center of mass, use CenterOf.BOUNDING_BOX"
+                    )
             middle = Vector(properties.CentreOfMass())
         else:  # center_of == CenterOf.BOUNDING_BOX:
             middle = self.bounding_box().center()
