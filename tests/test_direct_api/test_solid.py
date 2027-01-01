@@ -32,7 +32,7 @@ import unittest
 # Mocks for testing failure cases
 from unittest.mock import MagicMock, patch
 
-from build123d.build_enums import GeomType, Kind, SweepFrame, Until
+from build123d.build_enums import GeomType, Keep, Kind, SweepFrame, Until
 from build123d.geometry import Axis, Location, Plane, Pos, Rot, Vector
 from build123d.objects_curve import Spline
 from build123d.objects_part import Box, Torus
@@ -417,6 +417,55 @@ class TestSolid(unittest.TestCase):
             [section, (path ^ 1) * Circle(1).face()], path, binormal=(0, 0, 1)
         )
         self.assertAlmostEqual(through.volume, quarter_torus, 5)
+
+    def test_sweep_ends_that_touch(self):
+        # A section one pitch wide, swept one turn of a helix, ends standing
+        # on its start. The kernel joins the two ends at a vertex, and a cut
+        # that keeps that vertex is then invalid
+        pitch = 2
+        triangle = Face(Wire.make_polygon([(-1, 0), (1, 0), (0, 1)]))
+        for lefthand in (False, True):
+            path = Edge.make_helix(pitch, pitch, 5, lefthand=lefthand)
+            upright = Plane(path @ 0, x_dir=(0, 0, 1), z_dir=(0, 1, 0))
+            for section, vertices in (
+                (triangle, 6),  # one edge a pitch long: one vertex to separate
+                (Rectangle(pitch, 1).face(), 8),  # two, both on one edge of an end
+            ):
+                with self.subTest(lefthand=lefthand, vertices=vertices):
+                    placed = upright * section
+                    swept = Solid.sweep(placed, path, binormal=(0, 0, 1))
+                    start, end = swept.faces().filter_by(GeomType.PLANE)
+                    self.assertFalse(set(start.vertices()) & set(end.vertices()))
+                    self.assertEqual(len(swept.vertices()), vertices)
+                    one_turn = 2 * math.pi * placed.center().X * placed.area
+                    self.assertAlmostEqual(swept.volume, one_turn, 5)
+                    kept = swept.split(Plane.XY.offset(2), keep=Keep.BOTTOM)
+                    self.assertTrue(kept.is_valid)
+
+            # Through two sections, the last standing on the first
+            with self.subTest(lefthand=lefthand, sweep="multi"):
+                placed = upright * triangle
+                swept = Solid.sweep_multi(
+                    [placed, Pos(Z=pitch) * placed], path, binormal=(0, 0, 1)
+                )
+                start, end = swept.faces().filter_by(GeomType.PLANE)
+                self.assertFalse(set(start.vertices()) & set(end.vertices()))
+                kept = swept.split(Plane.XY.offset(2), keep=Keep.BOTTOM)
+                self.assertTrue(kept.is_valid)
+
+        shell = Solid.sweep(
+            (upright * triangle).outer_wire(),
+            path,
+            make_solid=False,
+            binormal=(0, 0, 1),
+        )
+        self.assertEqual(len(shell.vertices()), 6)
+
+        # Round a closed path the last section is the first, and stays so
+        ring = Edge.make_circle(5)
+        torus = Solid.sweep((ring ^ 0) * Rectangle(1, 1).face(), ring)
+        self.assertTrue(torus.is_valid)
+        self.assertEqual(len(torus.vertices()), 4)
 
     def test_sweep_deprecated_parameters(self):
         # Until v1.0.0 is_frenet and mode do what they did, with a warning

@@ -176,6 +176,7 @@ from .two_d import (
     Mixin2D,
     Shell,
     _frame_for_is_frenet,
+    _separate_sweep_ends,
     _set_sweep_mode,
     sort_wires_by_build_order,
 )
@@ -2286,6 +2287,11 @@ class Solid(Mixin3D[TopoDS_Solid]):
         the path lies on, and ``guide`` turns the section towards a second
         curve.
 
+        A section can arrive at the end of the path touching where it set out
+        from, as a profile one pitch wide does after one turn of a helix. The
+        two ends of the result are separate, each with vertices of its own,
+        so it can be cut like any other solid.
+
         Args:
             section (Union[Face, Wire, Solid]): cross section to sweep, or a
                 solid positioned where the sweep starts
@@ -2400,7 +2406,7 @@ class Solid(Mixin3D[TopoDS_Solid]):
             if make_solid:
                 builder.MakeSolid()
 
-            shapes.append(Mixin3D.cast(builder.Shape()))
+            shapes.append(Mixin3D.cast(_separate_sweep_ends(builder)))
 
         outer_shape, inner_shapes = shapes[0], shapes[1:]
 
@@ -2629,7 +2635,7 @@ class Solid(Mixin3D[TopoDS_Solid]):
         if make_solid:
             builder.MakeSolid()
 
-        swept = cls(TopoDS.Solid(builder.Shape()))
+        swept = cls(TopoDS.Solid(_separate_sweep_ends(builder)))
         # The kernel reports success for a sweep that folds over itself
         if make_solid and not swept.is_valid:
             warnings.warn(

@@ -78,7 +78,11 @@ from nanocct.BRepIntCurveSurface import BRepIntCurveSurface_Inter
 from nanocct.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
 from nanocct.BRepOffsetAPI import BRepOffsetAPI_MakeFilling, BRepOffsetAPI_MakePipeShell
 from nanocct.BRepPrimAPI import BRepPrimAPI_MakeRevol
-from nanocct.BRepTools import BRepTools, BRepTools_ReShape
+from nanocct.BRepTools import (
+    BRepTools,
+    BRepTools_ReShape,
+    BRepTools_WireExplorer,
+)
 from nanocct.gce import gce_MakeLin
 from nanocct.Geom import (
     Geom_BezierSurface,
@@ -119,6 +123,7 @@ from nanocct.NCollection import (
     NCollection_Sequence,
 )
 from nanocct.TopAbs import TopAbs_Orientation, TopAbs_State
+from nanocct.TopExp import TopExp
 from nanocct.TopoDS import (
     TopoDS_Edge,
     TopoDS_Face,
@@ -128,7 +133,7 @@ from nanocct.TopoDS import (
 )
 from nanocct import TopoDS
 from nanocct.TopLoc import TopLoc_Location
-from nanocct.BRep import BRep_Tool
+from nanocct.BRep import BRep_Builder, BRep_Tool
 from ocp_gordon import interpolate_curve_network
 from typing_extensions import Self, deprecated
 
@@ -2145,7 +2150,7 @@ class Face(Mixin2D[TopoDS_Face]):
         builder.SetTransitionMode(Shape._transModeDict[transition])
         builder.SetTolerance(tolerance, tolerance, 1e-2)
         builder.Build()
-        result = Face(builder.Shape())  # type: ignore[call-overload]
+        result = Face(_separate_sweep_ends(builder))  # type: ignore[call-overload]
         if SkipClean.clean:
             result = result.clean()
 
@@ -3674,7 +3679,7 @@ class Shell(Mixin2D[TopoDS_Shell]):
         builder.SetTransitionMode(Shape._transModeDict[transition])
         builder.SetTolerance(tolerance, tolerance, 1e-2)
         builder.Build()
-        result = Shell(TopoDS.Shell(builder.Shape()))
+        result = Shell(TopoDS.Shell(_separate_sweep_ends(builder)))
         if SkipClean.clean:
             result = result.clean()
 
@@ -3728,7 +3733,7 @@ class Shell(Mixin2D[TopoDS_Shell]):
         for profile in profiles:
             builder.Add(Wire(profile.edges()).wrapped, False, False)
         builder.Build()
-        result = Shell(TopoDS.Shell(builder.Shape()))
+        result = Shell(TopoDS.Shell(_separate_sweep_ends(builder)))
         if SkipClean.clean:
             result = result.clean()
 
@@ -3947,6 +3952,74 @@ def _set_sweep_mode(
     else:
         builder.SetMode(frame == SweepFrame.FRENET)
     return False
+
+
+def _separate_sweep_ends(builder: BRepOffsetAPI_MakePipeShell) -> TopoDS_Shape:
+    """The shape a sweep built, with its two ends sharing no vertex
+
+    Every sweep made with the kernel's pipe builder takes its result from
+    here: of a Solid, a Shell or a Face, through one section or several.
+
+    A section can arrive at the end of the path touching where it set out
+    from: a profile one pitch wide, swept one turn of a helix, ends standing
+    on its start. The kernel's pipe builder then gives a vertex of the last
+    section and the vertex of the first section it lands on as one vertex,
+    though the surface passes through that point twice. The result checks as
+    valid, but cutting it leaves a piece that is not. Here the edges that
+    meet at such a vertex on the side of the last section are given a vertex
+    of their own. No curve or surface changes.
+
+    A sweep round a closed path is left as built: its last section is its
+    first, and the edges at each of their vertices are one group.
+    """
+    swept = builder.Shape()
+    first, last = (
+        Shape.cast(end) for end in (builder.FirstShape(), builder.LastShape())
+    )
+    shared = set(first.vertices()) & set(last.vertices())
+    if not shared:
+        return swept
+
+    # The pairs of edges that follow one another through a shared vertex,
+    # round the boundary of each face
+    corners: dict[Vertex, list[tuple[Edge, Edge]]] = {v: [] for v in shared}
+    for face in Shape.cast(swept).faces():
+        for wire in face.wires():
+            # The boundary of a face that touches itself passes through the
+            # vertex twice, and only the face says which edge follows which
+            order = []
+            walk = BRepTools_WireExplorer(wire.wrapped, face.wrapped)
+            while walk.More():
+                order.append(Edge(walk.Current()))
+                walk.Next()
+            for before, after in zip(order, order[1:] + order[:1]):
+                corner = Vertex(TopExp.LastVertex_s(before.wrapped, True))
+                if corner in shared:
+                    corners[corner].append((before, after))
+
+    # Each edge to change, with the vertices it is to swap
+    swaps: dict[Edge, BRepTools_ReShape] = {}
+    for vertex, pairs in corners.items():
+        # The edges on the side of the last section: its own, and those
+        # reached from them round the corners of the faces
+        group = {edge for edge in last.edges() if vertex in edge.vertices()}
+        size = 0
+        while len(group) != size:
+            size = len(group)
+            group.update(edge for pair in pairs if group & set(pair) for edge in pair)
+        if group & set(first.edges()):
+            continue  # a closed sweep
+        twin = Vertex(*vertex)
+        BRep_Builder().UpdateVertex(twin.wrapped, BRep_Tool.Tolerance_s(vertex.wrapped))
+        for edge in group:
+            swaps.setdefault(edge, BRepTools_ReShape()).Replace(
+                vertex.wrapped.Oriented(ta.TopAbs_FORWARD), twin.wrapped
+            )
+
+    separate = BRepTools_ReShape()
+    for edge, swap in swaps.items():
+        separate.Replace(edge.wrapped, swap.Apply(edge.wrapped))
+    return separate.Apply(swept)
 
 
 def _coplanar_pair(edge: Edge, sheet: Shape) -> tuple[Face, Face] | None:

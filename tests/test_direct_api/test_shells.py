@@ -112,6 +112,24 @@ class TestShells(unittest.TestCase):
         self.assertEqual(len(sweep_w_w.faces()), 3)  # 3 with clean, 4 without
         self.assertEqual(len(sweep_c2_c2.faces()), 3)  # 3 with clean, 4 without
 
+    def test_sweep_ends_that_touch(self):
+        # A profile one pitch tall, swept one turn of a helix, ends standing
+        # on its start, and the kernel joins the two ends at a vertex
+        pitch = 2
+        open_profile = Polyline((5, 0, 0), (5, 0, pitch), (6, 0, pitch / 2))
+        triangle = Polyline((5, 0, 0), (5, 0, pitch), (6, 0, pitch / 2), close=True)
+        for lefthand in (False, True):
+            with self.subTest(lefthand=lefthand):
+                path = Edge.make_helix(pitch, pitch, 5, lefthand=lefthand)
+                swept = Shell.sweep(open_profile, path, binormal=(0, 0, 1))
+                self.assertTrue(swept.is_valid)
+                self.assertEqual(len(swept.vertices()), 6)
+                through = Shell.sweep_multi(
+                    [triangle, Pos(Z=pitch) * triangle], path, binormal=(0, 0, 1)
+                )
+                self.assertTrue(through.is_valid)
+                self.assertEqual(len(through.vertices()), 6)
+
     def test_sweep_tolerance(self):
         # A circle swept along a helix covers its circumference times the path length
         path = Edge.make_helix(5, 20, 10)
