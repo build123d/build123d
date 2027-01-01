@@ -272,3 +272,13 @@ Unsupported or partially supported features are clearly identified with inline `
   * editable output — generated scripts can be used directly or further developed into fully parametric CAD generators
 
 See: `ExportToPython <https://github.com/Visionware-Solutions/ExportToPython>`_
+
+Mesh Repair MCP
+===============
+
+Check the STL written by ``export_stl`` against dimensions and tolerances in
+Python or from the command line. The Builder Mode example varies the export
+tolerances and measures how much clearance a pin has inside the faceted
+hole, even when the fitted diameter stays the same.
+
+See: `Checking pin clearance in a build123d export <https://github.com/alphadl/mesh-repair-mcp/tree/main/examples/build123d>`_
