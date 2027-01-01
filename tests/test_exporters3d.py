@@ -39,6 +39,7 @@ from typing import Optional
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pytest
 import requests
 from nanocct.Standard import Standard_Failure
@@ -60,7 +61,8 @@ from build123d.exporters3d import (
 )
 from build123d.geometry import Color, Location, Pos, Rot, Vector, VectorLike
 from build123d.objects_curve import Line
-from build123d.objects_part import Box, Cone, Cylinder, Sphere
+from build123d.objects_part import Box, Cone, Cylinder, Sphere, Torus
+from build123d.operations_generic import fillet
 from build123d.objects_sketch import Circle, Rectangle
 from build123d.topology import Compound
 
@@ -532,6 +534,52 @@ def test_export_stl_destination_parent_is_file(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="not-a-directory"):
         export_stl(Box(1, 1, 1), parent_path / "box.stl")
+
+
+def _stl_triangles(path, ascii_format):
+    """Read the triangles of an STL file as an (n, 3, 3) array"""
+    if ascii_format:
+        corners = [
+            [float(value) for value in line.split()[1:]]
+            for line in path.read_text().splitlines()
+            if line.split()[:1] == ["vertex"]
+        ]
+        return np.array(corners).reshape(-1, 3, 3)
+    layout = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("a", "<u2")])
+    return np.frombuffer(path.read_bytes()[84:], dtype=layout)["corners"]
+
+
+@pytest.mark.parametrize("ascii_format", (False, True))
+@pytest.mark.parametrize(
+    "shape",
+    (
+        Sphere(5),
+        Cone(5, 0, 10),
+        Box(20, 20, 10) - Pos(0, 0, 5) * Sphere(3),
+        Box(20, 20, 20) - Sphere(5),
+        fillet(Box(10, 10, 10).edges(), 2),
+        Pos(1, 2, 3) * Rot(13, 40, 5) * Sphere(5),
+        Compound(children=[Sphere(2), Pos(10, 0, 0) * Cone(2, 0, 4)]),
+        Torus(10, 3),
+    ),
+    ids=("sphere cone dimple void fillet moved assembly torus".split()),
+)
+def test_export_stl_is_closed(tmp_path, shape, ascii_format):
+    """Every edge is shared by exactly two triangles, also at poles and apexes"""
+    path = tmp_path / "shape.stl"
+    assert export_stl(shape, path, 0.01, 0.2, ascii_format=ascii_format)
+
+    triangles = _stl_triangles(path, ascii_format).astype(float)
+    _, nodes = np.unique(triangles.reshape(-1, 3).round(4), axis=0, return_inverse=True)
+    corners = nodes.reshape(-1, 3)
+    edges = np.sort(corners[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    _, uses = np.unique(edges, axis=0, return_counts=True)
+    assert np.all(edges[:, 0] != edges[:, 1])
+    assert np.all(uses == 2)
+
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    volume = np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6
+    assert volume == pytest.approx(shape.volume, rel=0.03)
 
 
 @pytest.mark.parametrize("exporter", (export_step, export_brep))
