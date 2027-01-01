@@ -1160,6 +1160,20 @@ class TestFace(unittest.TestCase):
                 fixed = Face.sweep(profile, arc, **orientation)
                 self.assertAlmostEqual(fixed.area, 20 * math.sin(math.radians(60)), 4)
 
+    def test_sweep_ends_that_touch(self):
+        # A line one pitch long, swept one turn of a helix, ends standing on
+        # its start. Before nanocct 8.0.2.3 the kernel joined the two ends
+        # at a vertex
+        pitch = 2
+        line = Edge.make_line((5, 0, 0), (5, 0, pitch))
+        for lefthand in (False, True):
+            with self.subTest(lefthand=lefthand):
+                path = Edge.make_helix(pitch, pitch, 5, lefthand=lefthand)
+                swept = Face.sweep(line, path, binormal=(0, 0, 1))
+                self.assertTrue(swept.is_valid)
+                self.assertEqual(len(swept.vertices()), 4)
+                self.assertAlmostEqual(swept.area, 2 * math.pi * 5 * pitch, 5)
+
     def test_sweep_multi(self):
         path = Edge.make_helix(5, 20, 10)
         start = Edge.make_line((10, 0, 0), (12, 0, 0))

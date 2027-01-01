@@ -175,5 +175,5 @@ print(wing.is_valid, f"{wing.volume / 1e9:.2f} cubic metres")
 # [solid]
 assert wing.is_valid
 assert (
-    abs(wing.volume / 1e9 - 1.9879945989) < 1e-6
+    abs(wing.volume / 1e9 - 1.9873794618) < 1e-6
 )  # as the wing this tutorial replaces

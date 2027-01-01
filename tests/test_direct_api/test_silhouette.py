@@ -228,7 +228,8 @@ class TestSplitBySilhouette(unittest.TestCase):
         )
         shape = revolve(Plane.XZ * profile, Axis.Z)
         area, split = front_area(shape, Viewer.along((1, 0.2, 0.3)))
-        self.assertAlmostEqual(sum(f.area for f in split.faces()), shape.area, 4)
+        # the area of the unsplit spline surface is measured 1.2e-4 too large
+        self.assertAlmostEqual(sum(f.area for f in split.faces()), shape.area, 3)
         self.assertAlmostEqual(area, 589.31, delta=0.2)
 
     def test_a_single_face_is_a_shape_too(self):

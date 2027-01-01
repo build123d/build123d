@@ -44,10 +44,8 @@ import nanocct.TopAbs as ta
 from nanocct.BRepAlgoAPI import BRepAlgoAPI_BuilderAlgo
 from nanocct.BRepBuilderAPI import BRepBuilderAPI_Sewing
 from nanocct.BRepTools import BRepTools_History
+from nanocct.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from nanocct.Standard import Standard_Failure
-
-# OCCT #1541 workaround; back to nanocct.ShapeUpgrade once OCCT is fixed
-from nanocct.AddOns.ShapeClean import ShapeUpgrade_UnifySameDomain
 from nanocct.TopExp import TopExp
 from nanocct.TopoDS import TopoDS_Shape
 from nanocct.NCollection import (

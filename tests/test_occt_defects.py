@@ -113,6 +113,52 @@ def occt_defect(issue: int, summary: str):
     )
 
 
+def edges_used_twice_in_one_direction(step_text: str) -> list[tuple[str, bool]]:
+    """The edges a closed shell of a STEP file traverses twice in the same direction
+
+    Every edge of a closed shell is traversed once in each direction (ISO 10303-42).
+    A face uses an edge in the sense of its oriented edge composed with the sense of
+    the face bound and, for an oriented face, with the sense of that face.
+    """
+    data = re.sub(r"\s+", " ", step_text.split("DATA;", 1)[1])
+    entities = {
+        number: (kind, args)
+        for number, kind, args in re.findall(
+            r"#(\d+)\s*=\s*([A-Z_0-9]+)\s*\((.*?)\)\s*;", data
+        )
+    }
+
+    def refs(args: str) -> list[str]:
+        return re.findall(r"#(\d+)", args)
+
+    def sense(args: str) -> bool:
+        return args.rstrip().endswith(".T.")
+
+    uses: dict[tuple[str, bool], int] = {}
+    for kind, args in entities.values():
+        if kind != "CLOSED_SHELL":
+            continue
+        for face in refs(args):
+            flip = False
+            face_kind, face_args = entities[face]
+            if face_kind == "ORIENTED_FACE":
+                flip = not sense(face_args)
+                face_kind, face_args = entities[refs(face_args)[-1]]
+            for bound in refs(face_args)[:-1]:  # the last reference is the surface
+                bound_args = entities[bound][1]
+                loop_kind, loop_args = entities[refs(bound_args)[0]]
+                if loop_kind != "EDGE_LOOP":
+                    continue
+                for oriented in refs(loop_args):
+                    edge_args = entities[oriented][1]
+                    use = (
+                        refs(edge_args)[0],
+                        (sense(edge_args) == sense(bound_args)) != flip,
+                    )
+                    uses[use] = uses.get(use, 0) + 1
+    return sorted(use for use, count in uses.items() if count > 1)
+
+
 class TestBooleanSeams(unittest.TestCase):
     """UnifySameDomain after a boolean damages seam-split periodic faces"""
 
@@ -201,10 +247,11 @@ class TestProjectionOntoCone(unittest.TestCase):
     """A closed curve across the seam of a cone is projected onto the cone
     wrongly, with its ends a period away from the rest of it"""
 
-    @occt_defect(1597, "a boolean of cone faces with a closed edge on the seam")
     def test_cut_of_round_faces_across_a_cone_seam(self):
-        """The cut does nothing, and raises the tolerance of the smaller
-        face's edge to about the diameter of the cone
+        """build123d #1597, fixed in nanocct 8.0.2.3 by its OCCT patch 0005
+
+        The cut did nothing, and raised the tolerance of the smaller face's
+        edge to about the diameter of the cone
 
         The faces are the kernel's own: the piece of the cone inside a
         cylinder standing on its seam is one face with one closed edge.
@@ -251,24 +298,34 @@ class TestBooleanClassification(unittest.TestCase):
         self.assertGreater(grooved.volume, 0)
         self.assertLess(grooved.volume, cylinder.volume - 1)
 
-    @occt_defect(1390, "fusing lofts with internally tangent bases loses faces")
     def test_fuse_tangent_lofts(self):
-        def elbow(x0: float, x1: float, radius: float) -> Solid:
+        """build123d #1390, fixed in nanocct 8.0.2.3 by its OCCT patch 0001"""
+
+        def elbow(x0: float, x1: float, radius: float, turn: float = 0) -> Solid:
             path = Spline(
                 (x0, 0, 0),
                 (x1, 0, 40),
                 tangents=((0, 0, 1), (1 if x1 >= x0 else -1, 0, 0)),
             )
-            return loft([path.location_at(i / 10) * Circle(radius) for i in range(11)])
+            return loft(
+                [
+                    path.location_at(i / 10) * Rot(Z=turn) * Circle(radius)
+                    for i in range(11)
+                ]
+            )
 
+        # The small elbow's seam lies on the point where the bases touch; the
+        # reference has both seams turned away from it, where the fuse is right.
+        # A lost piece costs thousands of mm3.
         small, large = elbow(-10, -30, 10), elbow(0, 40, 20)
+        reference = elbow(-10, -30, 10, 90) + elbow(0, 40, 20, 90)
         fused = small + large
         self.assertTrue(fused.is_valid)
         self.assertTrue(fused.is_manifold)
-        self.assertGreater(fused.volume, large.volume + 1)
+        self.assertAlmostEqual(fused.volume, reference.volume, delta=100)
 
-    @occt_defect(1464, "a cut by a plane through an edge of a ruled face is a no-op")
     def test_cut_through_edge_of_ruled_face(self):
+        """build123d #1464, fixed in nanocct 8.0.2.3 by its OCCT patch 0006"""
         length, width, height = 200, 250, 30
         slope = Polyline(
             (-width / 2, height / 2),
@@ -310,23 +367,26 @@ class TestBooleanClassification(unittest.TestCase):
 class TestThickSolid(unittest.TestCase):
     """MakeThickSolid fails or returns its input on lofted solids"""
 
-    @occt_defect(1351, "a loft between a profile and its offset cannot be hollowed")
     def test_loft_of_offset_profile(self):
+        """build123d #1351, fixed in nanocct 8.0.2.3 by its OCCT patches 0007 and 0008"""
         profile = RectangleRounded(73.2, 41.2, 7)
         lofted = loft([offset(profile, -1).face(), (Pos(Z=40) * profile).face()])
-        hollow = offset(lofted, -1, openings=lofted.faces().filter_by(Axis.Z))
+        # the two end faces only: filter_by(Axis.Z) would select the corner
+        # cones too (by their axis), and no shell remains to offset
+        ends = lofted.faces().group_by(Axis.Z)
+        hollow = offset(lofted, -1, openings=ends[0] + ends[-1])
         self.assertTrue(hollow.is_valid)
         self.assertLess(hollow.volume, lofted.volume)
 
-    @occt_defect(545, "a loft between two slots is returned un-hollowed or invalid")
     def test_loft_of_slots(self):
+        """build123d #545, fixed in nanocct 8.0.2.3 by its OCCT patch 0009"""
         lofted = loft([SlotOverall(10, 6).face(), Pos(Z=4) * SlotOverall(6, 4).face()])
         hollow = offset(lofted, -0.5, openings=lofted.faces().sort_by(Axis.Z)[-1])
         self.assertTrue(hollow.is_valid)
         self.assertLess(hollow.volume, lofted.volume / 2)
 
-    @occt_defect(1469, "a loft with rounded corners open at both ends is invalid")
     def test_loft_of_rounded_hexagons(self):
+        """build123d #1469, fixed in nanocct 8.0.2.3 by its OCCT patch 0009"""
         lofted = loft(
             [
                 fillet(RegularPolygon(20, 6).vertices(), 4),
@@ -352,8 +412,8 @@ class TestOffset2D(unittest.TestCase):
 
 
 class TestFillet(unittest.TestCase):
-    @occt_defect(955, "two interior edges filleted together give an invalid shape")
     def test_two_interior_edges_together(self):
+        """build123d #955, fixed in nanocct 8.0.2.3 by its OCCT patch 0010"""
         back_angle, front_angle = 87, 72
         outline = [
             (21, 0),
@@ -429,8 +489,8 @@ class TestFillet(unittest.TestCase):
 
 
 class TestSweep(unittest.TestCase):
-    @occt_defect(1474, "a sweep with a guide is invalid on OCCT 8.0.1")
     def test_sweep_with_guide(self):
+        """build123d #1474, fixed in nanocct 8.0.2.3 by its OCCT patch 0011"""
         path = Line((0, 0, 0), (0, 0, 30))
         guide = Line((6, 0, 0), (6, 0, 30))
         swept = Solid.sweep_multi(Rectangle(6, 6), path, guide=guide)
@@ -439,8 +499,8 @@ class TestSweep(unittest.TestCase):
 
 
 class TestStepExport(unittest.TestCase):
-    @occt_defect(745, "the STEP writer drops every face that uses an offset curve")
     def test_offset_curves_survive_a_round_trip(self):
+        """build123d #745, fixed in nanocct 8.0.2.3 by its OCCT patch 0014"""
         outline = Ellipse(3, 2).face().outer_wire().offset_2d(0.5, as_bspline=False)
         self.assertTrue(all(e.geom_type == GeomType.OFFSET for e in outline.edges()))
         prism = extrude(Face(outline), 1)
@@ -451,8 +511,8 @@ class TestStepExport(unittest.TestCase):
         self.assertEqual(len(imported.faces()), len(prism.faces()))
         self.assertAlmostEqual(imported.volume, prism.volume, 3)
 
-    @occt_defect(693, "a reversed face is written with a FACE_BOUND of .F.")
-    def test_face_bounds_are_written_forward(self):
+    def test_each_edge_is_traversed_once_in_each_direction(self):
+        """build123d #693, fixed in nanocct 8.0.2.3 by its OCCT patch 0013"""
         with BuildPart() as puck:
             with BuildSketch():
                 Circle(11.15)
@@ -461,10 +521,9 @@ class TestStepExport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             step_file = Path(tmp) / "puck.step"
             export_step(puck.part, step_file)
-            bounds = re.findall(
-                r"FACE_BOUND\('',#\d+,\.(T|F)\.\)", step_file.read_text()
-            )
-        self.assertNotIn("F", bounds)
+            step_text = step_file.read_text()
+        self.assertIn("CLOSED_SHELL", step_text)
+        self.assertEqual(edges_used_twice_in_one_direction(step_text), [])
 
 
 class TestFixedUpstream(unittest.TestCase):

@@ -123,9 +123,7 @@ from nanocct.GProp import GProp_GProps
 from nanocct.ShapeAnalysis import ShapeAnalysis_Curve, ShapeAnalysis_Shell
 from nanocct.ShapeCustom import ShapeCustom, ShapeCustom_RestrictionParameters
 from nanocct.ShapeFix import ShapeFix_Shape
-
-# OCCT #1541 workaround; back to nanocct.ShapeUpgrade once OCCT is fixed
-from nanocct.AddOns.ShapeClean import ShapeUpgrade_UnifySameDomain
+from nanocct.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from nanocct.Standard import Standard_Failure
 from nanocct.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum
 from nanocct.TopExp import TopExp, TopExp_Explorer
