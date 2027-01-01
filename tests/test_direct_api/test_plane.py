@@ -42,12 +42,12 @@ from build123d.build_common import Locations
 from build123d.build_enums import Align, Extrinsic, GeomType, Intrinsic, Mode
 from build123d.build_part import BuildPart
 from build123d.build_sketch import BuildSketch
-from build123d.geometry import Axis, Location, Plane, Pos, Rotation, Vector
+from build123d.geometry import Axis, Color, Location, Plane, Pos, Rotation, Vector
 from build123d.objects_part import Box, Cylinder
 from build123d.objects_sketch import Circle, Rectangle
 from build123d.operations_generic import fillet, insert
 from build123d.operations_part import extrude
-from build123d.topology import Edge, Face, Solid, Vertex
+from build123d.topology import Compound, Edge, Face, Solid, Vertex
 
 
 class AlwaysEqual:
@@ -450,6 +450,33 @@ class TestPlane(unittest.TestCase):
         self.assertAlmostEqual(
             Vector(Plane.YZ.to_local_coords(vertex)), (v_y, v_z, v_x), 5
         )
+
+    def test_localize_assembly(self):
+        """The children of an assembly move with it and keep their labels"""
+        plane = Plane((0, 0, 5), x_dir=(0, 1, 0), z_dir=(0, 0, 1))
+        near = Pos(0, 0, 5) * Box(1, 1, 1)
+        far = Pos(0, 10, 5) * Box(1, 1, 1)
+        near.label, far.label = "near", "far"
+        assembly = Compound(label="assembly", children=[near, far])
+
+        local = plane.to_local_coords(assembly)
+        self.assertEqual([c.label for c in local.children], ["near", "far"])
+        self.assertAlmostEqual(local.children[0].center(), (0, 0, 0), 5)
+        self.assertAlmostEqual(local.children[1].center(), (10, 0, 0), 5)
+        self.assertAlmostEqual(local.bounding_box().center(), (5, 0, 0), 5)
+
+        back = plane.from_local_coords(local)
+        self.assertAlmostEqual(back.children[1].center(), (0, 10, 5), 5)
+        # the assembly itself is left where it was
+        self.assertAlmostEqual(assembly.children[1].center(), (0, 10, 5), 5)
+
+    def test_localize_keeps_attributes(self):
+        vertex, face = Vertex(1, 2, 3), Rectangle(1, 1).face()
+        for shape in (vertex, face):
+            shape.label, shape.color = "part", Color("red")
+            local = Plane.XZ.to_local_coords(shape)
+            self.assertIs(type(local), type(shape))
+            self.assertEqual((local.label, local.color), ("part", Color("red")))
 
     def test_localize_bound_box(self):
         """A box is its own bounding box, so its bounding box moved to a plane

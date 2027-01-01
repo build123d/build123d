@@ -33,12 +33,11 @@ from __future__ import annotations
 #   too-many-arguments, too-many-locals, too-many-public-methods,
 #   too-many-statements, too-many-instance-attributes, too-many-branches
 import colorsys
-import copy as copy_module
 import itertools
 import json
 import logging
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from math import copysign, degrees, log10, pi, prod, radians
 from typing import (
     TYPE_CHECKING,
@@ -94,7 +93,6 @@ from nanocct.TopoDS import (
     TopoDS_Shape,
     TopoDS_Vertex,
 )
-from nanocct import TopoDS
 from nanocct.BRep import BRep_Tool
 
 from build123d.build_enums import Align, Align2D, Align3D, Extrinsic, Intrinsic
@@ -3728,31 +3726,13 @@ class Plane(metaclass=PlaneMeta):
             # so the box is transformed as a whole and not corner by corner
             return BoundBox(obj.wrapped.Transformed(transform_matrix.wrapped.Trsf()))
         if hasattr(obj, "wrapped") and isinstance(obj.wrapped, TopoDS_Shape):  # Shapes
-            # return_value = obj.transform_shape(transform_matrix)
-            downcast_lut: dict[
-                TopAbs_ShapeEnum, Callable[[TopoDS_Shape], TopoDS_Shape]
-            ] = {
-                TopAbs_ShapeEnum.TopAbs_VERTEX: TopoDS.Vertex,
-                TopAbs_ShapeEnum.TopAbs_EDGE: TopoDS.Edge,
-                TopAbs_ShapeEnum.TopAbs_WIRE: TopoDS.Wire,
-                TopAbs_ShapeEnum.TopAbs_FACE: TopoDS.Face,
-                TopAbs_ShapeEnum.TopAbs_SHELL: TopoDS.Shell,
-                TopAbs_ShapeEnum.TopAbs_SOLID: TopoDS.Solid,
-                TopAbs_ShapeEnum.TopAbs_COMPOUND: TopoDS.Compound,
-            }
-            assert obj.wrapped is not None
-            try:
-                f_downcast = downcast_lut[obj.wrapped.ShapeType()]
-            except KeyError as exc:
-                raise ValueError(f"Unknown object type {obj}") from exc
-
-            new_shape: Shape = copy_module.deepcopy(obj, None)  # type: ignore[arg-type]
-            new_shape.wrapped = f_downcast(
-                BRepBuilderAPI_Transform(
-                    obj.wrapped, transform_matrix.wrapped.Trsf()
-                ).Shape()
+            if obj.wrapped.ShapeType() == TopAbs_ShapeEnum.TopAbs_COMPSOLID:
+                raise ValueError(f"Unknown object type {obj}")
+            transformation = transform_matrix.wrapped.Trsf()
+            # pylint: disable-next=protected-access
+            return cast("Shape", obj)._transformed(
+                lambda shape: BRepBuilderAPI_Transform(shape, transformation).Shape()
             )
-            return new_shape
         raise ValueError(
             f"Unable to repositioned type {type(obj)} with respect to local coordinates"
         )
