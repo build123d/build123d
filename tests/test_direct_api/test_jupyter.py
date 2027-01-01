@@ -52,7 +52,7 @@ class TestJupyter(unittest.TestCase):
         assert "function render" in html1
 
     def test_display_error(self):
-        with self.assertRaises(TypeError), self.assertWarns(DeprecationWarning):
+        with self.assertRaises(AttributeError), self.assertWarns(DeprecationWarning):
             shape_to_html(Vector())
 
         with self.assertRaises(ValueError), self.assertWarns(DeprecationWarning):

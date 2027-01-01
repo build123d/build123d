@@ -64,13 +64,14 @@ from nanocct.XSControl import XSControl_WorkSession
 from nanocct.BinTools import BinTools
 from nanocct.BRepTools import BRepTools
 from nanocct.STEPCAFControl import STEPCAFControl_Writer
-from nanocct.StlAPI import StlAPI_Writer
+from nanocct.RWStl import RWStl
 
 from threejs_materials import PbrProperties, inject_materials
 
 from build123d.build_constants import UNITS_PER_METER
 from build123d.build_enums import PrecisionMode, Unit
 from build123d.geometry import Location
+from build123d.mesher import Mesher
 from build123d.topology import Compound, Curve, Part, Shape, Sketch
 
 
@@ -561,12 +562,20 @@ def export_stl(
     if not output_path.parent.is_dir():
         raise FileNotFoundError(output_path.parent)
 
-    to_export.mesh(tolerance, angular_tolerance)
+    # One merged triangulation, as for 3MF: without the merge the triangles
+    # the mesher collapses at a pole or an apex leave open edges in the file
+    merged, _ = Mesher._merged_triangulation(to_export, tolerance, angular_tolerance)
+    if merged is None:
+        return False
 
-    writer = StlAPI_Writer()
-
-    writer.SetASCIIMode(ascii_format)
-    return writer.Write(to_export.wrapped, str(output_path))
+    if ascii_format:
+        written, text = RWStl.WriteAscii_s(merged)
+        content = text.encode("ascii")
+    else:
+        written, content = RWStl.WriteBinary_s(merged)
+    if written:
+        output_path.write_bytes(content)
+    return written
 
 
 def export_obj(

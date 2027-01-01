@@ -105,7 +105,7 @@ from nanocct.BRepGProp import BRepGProp
 from nanocct.gp import gp_Pnt
 from nanocct.GProp import GProp_GProps
 from nanocct.NCollection import NCollection_List
-from nanocct.Poly import Poly_MergeNodesTool
+from nanocct.Poly import Poly_MergeNodesTool, Poly_Triangulation
 from nanocct.TopAbs import TopAbs_ShapeEnum
 from nanocct.TopExp import TopExp_Explorer
 from nanocct.TopLoc import TopLoc_Location
@@ -274,17 +274,22 @@ class Mesher:
         return properties
 
     @staticmethod
-    def _mesh_shape(
+    def _merged_triangulation(
         ocp_mesh: Shape,
         linear_deflection: float,
         angular_deflection: float,
-    ):
-        """Mesh the shape into vertices and triangles
+    ) -> tuple[Poly_Triangulation | None, int]:
+        """Mesh the shape into one triangulation
 
         Each face is triangulated on its own, so the nodes along an edge are
         repeated in every face that shares it. They are merged by position, to
-        within TOLERANCE, which gives the closed mesh a 3MF model needs, and a
-        triangle that the merge collapses is dropped.
+        within TOLERANCE, which gives the closed mesh a 3MF model or an STL
+        file needs, and a triangle that the merge collapses, as at a pole or
+        an apex, is dropped.
+
+        Returns:
+            the triangulation, None if there are no triangles, and the number
+            of faces the mesher produced no triangulation for
         """
         loc = TopLoc_Location()  # Face locations
         ocp_mesh.mesh(linear_deflection, angular_deflection)
@@ -303,9 +308,20 @@ class Mesher:
                 loc.Transformation(),
                 facet.wrapped.Orientation() == ta.TopAbs_REVERSED,
             )
-        if merger.NbElements() == 0:
+        return (merger.Result() if merger.NbElements() else None), skipped
+
+    @staticmethod
+    def _mesh_shape(
+        ocp_mesh: Shape,
+        linear_deflection: float,
+        angular_deflection: float,
+    ):
+        """Mesh the shape into vertices and triangles"""
+        merged, skipped = Mesher._merged_triangulation(
+            ocp_mesh, linear_deflection, angular_deflection
+        )
+        if merged is None:
             return [], [], skipped
-        merged = merger.Result()
         vertices = np.array(merged.InternalNodes()).tolist()
         triangles = (np.array(merged.InternalTriangles()) - 1).tolist()
         return vertices, triangles, skipped
