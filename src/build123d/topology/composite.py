@@ -55,9 +55,11 @@ license:
 from __future__ import annotations
 
 import copy
+import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import combinations
-from os import PathLike, fspath
+from os import PathLike, fspath, sep
+from pathlib import Path
 from typing import ClassVar, overload
 from typing_extensions import Self, deprecated
 
@@ -242,7 +244,8 @@ class Compound(Mixin3D[TopoDS_Compound]):
 
         Args:
             font (str, optional): requested font name. Defaults to "Arial"
-            font_path (PathLike | str, optional): system path to font file.
+            font_path (PathLike | str, optional): system path to font file. If it
+                can't be loaded, a warning is given and font is used instead.
                 Defaults to None
             font_style (FontStyle, optional): requested font style.
                 Defaults to FontStyle.REGULAR
@@ -258,6 +261,14 @@ class Compound(Mixin3D[TopoDS_Compound]):
             face_names = manager.register_font(requested_path, True, False)
             selected_name = font if font in face_names else face_names[0]
         else:
+            if requested_path:
+                # Text resolves its font twice; reporting the caller's line both
+                # times lets the default warning filter show the message only once
+                warnings.warn(
+                    f"Unable to load font_path '{requested_path}', looking up font "
+                    f"'{font}' by name instead",
+                    skip_file_prefixes=(f"{Path(__file__).parents[1]}{sep}",),
+                )
             selected_name = font
 
         system_font = manager.find_font(selected_name, font_style)
