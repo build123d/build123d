@@ -9,6 +9,7 @@ import warnings
 from unittest.mock import PropertyMock, patch
 
 import pytest
+import svgpathtools as PT
 
 from build123d import (
     Color,
@@ -314,14 +315,50 @@ class ExportersTestCase(unittest.TestCase):
             self.assertEqual(len(segments), 0, "Small arc should produce no segments")
 
     def test_svg_small_ellipse(self):
-        pnts = ((0, 0), (0, 0.000001), (0.000002, 0))
-        small_ellipse = ThreePointArc(pnts).scale(0.01)
+        small_ellipse = Edge.make_ellipse(2e-8, 1e-8)
         with self.assertWarns(UserWarning):
             svg_exporter = ExportSVG()
-            segments = svg_exporter._ellipse_segments(small_ellipse.edges()[0], False)
+            segments = svg_exporter._ellipse_segments(small_ellipse, False)
             self.assertEqual(
                 len(segments), 0, "Small ellipse should produce no segments"
             )
+
+
+class ExportSVGArcsTestCase(unittest.TestCase):
+    """An SVG arc is written by its two ends, rounded to the export's precision"""
+
+    def test_almost_closed(self):
+        """An arc open by about the precision is a whole turn, in its place"""
+        for gap in (0, 0.3, 1, 3, 10):
+            end = 400 - math.degrees(gap * 1e-3 / 5)
+            for edge in (
+                Edge.make_circle(5, start_angle=40, end_angle=end),
+                Edge.make_ellipse(5, 3, start_angle=40, end_angle=end),
+            ):
+                for reverse in (False, True):
+                    with self.subTest(type=edge.geom_type, gap=gap, reverse=reverse):
+                        svg = ExportSVG(precision=3)
+                        path = PT.Path(*svg._edge_segments(edge, reverse))
+                        self.assertAlmostEqual(path.length(), edge.length, delta=0.3)
+                        for point in (path.point(i / 8) for i in range(9)):
+                            distance = edge.distance_to((point.real, point.imag))
+                            self.assertLess(distance, 0.1)
+
+    def test_flat_ellipse(self):
+        """The ends of an arc can meet though its middle is far away"""
+        flat = Edge.make_ellipse(5, 1e-5, start_angle=-60, end_angle=60)
+        path = PT.Path(*ExportSVG(precision=3)._edge_segments(flat, False))
+        self.assertAlmostEqual(path.length(), 5, 3)
+
+    def test_shorter_than_the_precision(self):
+        """An arc is left out where it is one point as written, and is no circle"""
+        short = Edge.make_circle(5, end_angle=1e-3)
+        self.assertEqual(len(ExportSVG(precision=6)._edge_segments(short, False)), 1)
+        shares_a_vertex = Edge.make_circle(5, end_angle=1e-7)
+        for edge in (short, shares_a_vertex):
+            with self.assertWarnsRegex(UserWarning, "too small"):
+                element = ExportSVG(precision=3)._edge_element(edge)
+            self.assertEqual(element.get("d"), "")
 
 
 class ExportersValidationTestCase(unittest.TestCase):

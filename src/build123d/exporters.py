@@ -47,12 +47,13 @@ from ezdxf.filemanagement import new as new_dxf
 from ezdxf.lldxf.const import DXF2004, DXF2013
 from ezdxf.math import BSpline as DXFBSpline
 from ezdxf.math import Vec2
+from nanocct.BRepAdaptor import BRepAdaptor_Curve
 from nanocct.BRepLib import BRepLib
 from nanocct.BRepTools import BRepTools_WireExplorer
 from nanocct.Geom import Geom_BezierCurve, Geom_BSplineCurve
 from nanocct.GeomConvert import GeomConvert
 from nanocct.GeomConvert import GeomConvert_BSplineCurveToBezierCurve
-from nanocct.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec, gp_XYZ
+from nanocct.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Elips, gp_Pnt, gp_Vec, gp_XYZ
 from nanocct.HLRAlgo import HLRAlgo_Projector
 from nanocct.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 from nanocct.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum
@@ -1352,42 +1353,60 @@ class ExportSVG(Export2D):
 
     # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-    def _circle_segments(self, edge: Edge, reverse: bool) -> list[PathSegment]:
-        if edge.length < 1e-6:
-            warn(
-                "Skipping arc that is too small to export safely (length < 1e-6).",
-                stacklevel=7,
+    def _arc_segments(
+        self,
+        curve: BRepAdaptor_Curve,
+        conic: gp_Circ | gp_Elips,
+        radius: complex,
+        reverse: bool,
+    ) -> list[PathSegment]:
+        """Converts an arc of a circle or an ellipse into SVG arcs.
+
+        SVG places an arc by its two ends only, and these are rounded to the
+        precision. The ends of an almost closed arc are too close to place it by,
+        so no SVG arc is longer than half a turn."""
+        x_axis = conic.XAxis().Direction()
+        z_axis = conic.Axis().Direction()
+        sweep = (z_axis.Z() > 0) ^ reverse
+        rotation = math.degrees(gp_Dir(1, 0, 0).AngleWithRef(x_axis, gp_Dir(0, 0, 1)))
+
+        def make_segments(u0: float, u1: float) -> list[PathSegment]:
+            middle = (u0 + u1) / 2
+            start, midway, end = (
+                self._path_point(curve.Value(u)) for u in (u0, middle, u1)
             )
-            return []
-        curve = edge.geom_adaptor()
-        circle = curve.Circle()
-        radius = circle.Radius()
-        x_axis = circle.XAxis().Direction()
-        z_axis = circle.Axis().Direction()
+            # The ends of a flat ellipse's arc can meet though its middle is far away.
+            if abs(u1 - u0) > math.pi or start == end != midway:
+                return make_segments(u0, middle) + make_segments(middle, u1)
+            if start == end:
+                return []
+            return [PT.Arc(start, radius, rotation, False, sweep, end)]
+
         fp = curve.FirstParameter()
         lp = curve.LastParameter()
-        du = lp - fp
-        large_arc = (du < -math.pi) or (du > math.pi)
-        sweep = (z_axis.Z() > 0) ^ reverse
-        u0, u1 = (lp, fp) if reverse else (fp, lp)
-        start = self._path_point(curve.Value(u0))
-        end = self._path_point(curve.Value(u1))
-        radius = complex(radius, radius)  # type: ignore[assignment]
-        rotation = math.degrees(gp_Dir(1, 0, 0).AngleWithRef(x_axis, gp_Dir(0, 0, 1)))
-        if curve.IsClosed():
-            midway = self._path_point(curve.Value((u0 + u1) / 2))
-            result = [
-                PT.Arc(start, radius, rotation, False, sweep, midway),
-                PT.Arc(midway, radius, rotation, False, sweep, end),
-            ]
-        else:
-            result = [PT.Arc(start, radius, rotation, large_arc, sweep, end)]
+        result = make_segments(lp, fp) if reverse else make_segments(fp, lp)
+        if not result:
+            warn(
+                "Skipping arc that is too small to export "
+                f"with a precision of {self.precision} digits.",
+                stacklevel=7,
+            )
         return result
+
+    # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+    def _circle_segments(self, edge: Edge, reverse: bool) -> list[PathSegment]:
+        curve = edge.geom_adaptor()
+        circle = curve.Circle()
+        radius = complex(circle.Radius(), circle.Radius())
+        return self._arc_segments(curve, circle, radius, reverse)
 
     def _circle_element(self, edge: Edge) -> ET.Element:
         """Converts a Circle object into an SVG circle element."""
-        if edge.is_closed:
-            curve = edge.geom_adaptor()
+        curve = edge.geom_adaptor()
+        turn = curve.LastParameter() - curve.FirstParameter()
+        # The ends of a very short arc can share a vertex, too.
+        if edge.is_closed and turn > math.pi:
             circle = curve.Circle()
             radius = circle.Radius()
             center = circle.Location()
@@ -1404,37 +1423,10 @@ class ExportSVG(Export2D):
     # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
     def _ellipse_segments(self, edge: Edge, reverse: bool) -> list[PathSegment]:
-        if edge.length < 1e-6:
-            warn(
-                "Skipping ellipse that is too small to export safely (length < 1e-6).",
-                stacklevel=7,
-            )
-            return []
         curve = edge.geom_adaptor()
         ellipse = curve.Ellipse()
-        minor_radius = ellipse.MinorRadius()
-        major_radius = ellipse.MajorRadius()
-        x_axis = ellipse.XAxis().Direction()
-        z_axis = ellipse.Axis().Direction()
-        fp = curve.FirstParameter()
-        lp = curve.LastParameter()
-        du = lp - fp
-        large_arc = (du < -math.pi) or (du > math.pi)
-        sweep = (z_axis.Z() > 0) ^ reverse
-        u0, u1 = (lp, fp) if reverse else (fp, lp)
-        start = self._path_point(curve.Value(u0))
-        end = self._path_point(curve.Value(u1))
-        radius = complex(major_radius, minor_radius)
-        rotation = math.degrees(gp_Dir(1, 0, 0).AngleWithRef(x_axis, gp_Dir(0, 0, 1)))
-        if curve.IsClosed():
-            midway = self._path_point(curve.Value((u0 + u1) / 2))
-            result = [
-                PT.Arc(start, radius, rotation, False, sweep, midway),
-                PT.Arc(midway, radius, rotation, False, sweep, end),
-            ]
-        else:
-            result = [PT.Arc(start, radius, rotation, large_arc, sweep, end)]
-        return result
+        radius = complex(ellipse.MajorRadius(), ellipse.MinorRadius())
+        return self._arc_segments(curve, ellipse, radius, reverse)
 
     def _ellipse_element(self, edge: Edge) -> ET.Element:
         """Converts an Ellipse object into an SVG ellipse element."""
