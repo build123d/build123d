@@ -320,6 +320,22 @@ class TestAddShape(DirectApiTestCase):
         self.assertEqual(importer.mesh_count, 1)
         self.assertEqual(importer.get_mesh_properties()[0]["name"], "assembly")
 
+    def test_add_compound_with_uuid(self):
+        """Several meshes can't have the same UUID, so the Compound is one mesh"""
+        boxes = Compound([Box(5, 5, 5), Pos(10, 0, 0) * Box(5, 5, 5)])
+        uuid_value = uuid.uuid4()
+        exporter = Mesher()
+        exporter.add_shape(boxes, uuid_value=uuid_value)
+        filename = temp_3mf_file()
+        exporter.write(filename)
+
+        importer = Mesher()
+        shapes = importer.read(filename)
+        self.assertEqual(importer.mesh_count, 1)
+        self.assertEqual(importer.get_mesh_properties()[0]["uuid"], str(uuid_value))
+        self.assertEqual(len(shapes[0].solids()), 2)
+        self.assertAlmostEqual(shapes[0].volume, 2 * 5**3, 3)
+
 
 class TestErrorChecking(unittest.TestCase):
     def test_read_invalid_file(self):
