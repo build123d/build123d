@@ -434,6 +434,7 @@ Reference
 .. autoclass:: SlotCenterToCenter
 .. autoclass:: SlotCurve
 .. autoclass:: SlotOverall
+.. autoclass:: SlotPointToPoint
 .. autoclass:: Superellipse
 .. autoclass:: drafting.TechnicalDrawing
 .. autoclass:: Text

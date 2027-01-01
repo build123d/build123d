@@ -163,6 +163,7 @@ __all__ = [
     "SlotCurve",
     "SlotCenterToCenter",
     "SlotOverall",
+    "SlotPointToPoint",
     "Superellipse",
     "Text",
     "TechnicalDrawing",
