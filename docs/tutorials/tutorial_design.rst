@@ -138,7 +138,7 @@ thickness.
 * ``mirror`` reflects the half in ``Plane.YZ`` to make the whole profile,
   as in :ref:`tutorial_beyond_extrude`.
 
-Drawing the centre line of a bent strip and thickening it is much less work
+Drawing the outer side of a bent strip and offsetting it is much less work
 than drawing both sides of it, and the two sides cannot disagree.
 
 ******************************************************
