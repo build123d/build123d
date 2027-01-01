@@ -616,15 +616,15 @@ class Vector:
         """
         # gp_GTrsf.Transforms applies the general transform directly; converting
         # to a gp_Trsf first would reject every matrix that is not a similarity
-        coords = self.wrapped.XYZ()
-        affine_transform.wrapped.Transforms(coords)
+        transform = affine_transform.wrapped
         if is_direction:
-            # a direction has no position: remove the translation by
-            # subtracting where the origin lands
-            origin = gp_XYZ(0.0, 0.0, 0.0)
-            affine_transform.wrapped.Transforms(origin)
-            return Vector(coords - origin).normalized()
-        return Vector(coords)
+            # Adding and then subtracting a large translation loses small components.
+            transform = gp_GTrsf(transform)
+            transform.SetTranslationPart(gp_XYZ(0.0, 0.0, 0.0))
+        coords = self.wrapped.XYZ()
+        transform.Transforms(coords)
+        result = Vector(coords)
+        return result.normalized() if is_direction else result
 
     def rotate(self, axis: Axis, angle: float) -> Vector:
         """Rotate about axis
