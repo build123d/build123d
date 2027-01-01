@@ -90,6 +90,18 @@ to use; AI generation is an optional paid feature.
 
 See: `ArgilCAD <https://argildesign.com/products/argilcad/>`_
 
+outprinted
+==========
+
+An open-source desktop app and MCP server in which AI coding agents (Claude
+Code, Codex, Cursor and others) write parts and assemblies for 3D printing as
+build123d programs. The program stays a plain, editable ``main.py``: its main
+dimensions become sliders in a live viewer, and each build is checked for thin
+walls, overhangs and parts that collide. Slices with OrcaSlicer, and exports
+STEP, STL, 3MF and GLB. CAD and slicing run locally.
+
+See: `outprinted <https://github.com/outprinted/outprinted>`_
+
 **************
 Part Libraries
 **************
