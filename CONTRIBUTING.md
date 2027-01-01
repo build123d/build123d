@@ -24,6 +24,17 @@ pip install -e ".[docs]"
 
 ## Before submitting a PR
 
+[tox](https://tox.wiki) runs the tests, lint and type checks the same way the
+GitHub Actions workflows do, each in its own environment:
+
+```
+pip install tox
+tox                 # tests, pylint and type checks
+tox -e test         # or just one of: test, lint, type
+```
+
+To run the tools directly instead:
+
 - Run tests with: `python -m pytest -n auto`. This runs the core suite. The
   slower groups are selected by marker: `-m examples`, `-m docs` or
   `-m benchmark` for one of them, and `-m ""` for everything, as CI runs it.
