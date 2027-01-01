@@ -472,6 +472,13 @@ class ChamferTests(unittest.TestCase):
                 Polyline((0, 0), (10, 0), (10, 10))
                 chamfer(test.edges()[0], length=1)
 
+    def test_ends_of_a_lone_edge(self):
+        """A lone edge has ends and no corners, so it comes back as it is."""
+        line = Line((0, 0), (2, 2))
+        result = chamfer(line.vertices(), length=0.2)
+        self.assertEqual(len(result.edges()), 1)
+        self.assertAlmostEqual(result.length, line.length, 5)
+
     def test_nothing_to_chamfer(self):
         """An edge with no topological parent."""
         with self.assertRaisesRegex(ValueError, "Nothing to chamfer"):
@@ -551,6 +558,13 @@ class FilletTests(unittest.TestCase):
         """An edge with no topological parent."""
         with self.assertRaisesRegex(ValueError, "Nothing to fillet"):
             fillet(Edge.make_line((0, 0), (1, 0)), radius=0.1)
+
+    def test_ends_of_a_lone_edge(self):
+        """A lone edge has ends and no corners, so it comes back as it is."""
+        line = Line((0, 0), (2, 2))
+        result = fillet(line.vertices(), radius=0.2)
+        self.assertEqual(len(result.edges()), 1)
+        self.assertAlmostEqual(result.length, line.length, 5)
 
     def test_1d_requires_vertices(self):
         with BuildLine() as line:

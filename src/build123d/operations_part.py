@@ -1029,11 +1029,19 @@ def section(
     else:
         raise ValueError("Plane(s) must be provide to section by")
 
+    # A plane has no edge, so where its origin lies must not decide how much of
+    # the shape is cut: each cutting rectangle is centred on the point of its
+    # plane nearest the centre of the shape
+    center = bbox.center()
     planes = [
         Face.make_rect(
             2 * max_size,
             2 * max_size,
-            Plane(origin=plane.origin + plane.z_dir * height, z_dir=plane.z_dir),
+            Plane(
+                origin=center
+                + plane.z_dir * (height - (center - plane.origin).dot(plane.z_dir)),
+                z_dir=plane.z_dir,
+            ),
         )
         for plane in section_planes
     ]
