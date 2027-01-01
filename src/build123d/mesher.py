@@ -370,7 +370,8 @@ class Mesher:
                 Defaults to 0.1.
             mesh_type (MeshType, optional): 3D printing use of mesh. Defaults to MeshType.MODEL.
             part_number (str, optional): part #. Defaults to None.
-            uuid_value (uuid, optional): value from uuid package. Defaults to None.
+            uuid_value (uuid, optional): value from uuid package. A Compound without
+                children is written as one mesh then. Defaults to None.
 
         Raises:
             RuntimeError: 3mf mesh is invalid
@@ -394,7 +395,12 @@ class Mesher:
                     shapes.extend(
                         (child, input_shape.location) for child in input_shape.children
                     )
-                elif input_shape.label or input_shape.color is not None:
+                elif (
+                    input_shape.label
+                    or input_shape.color is not None
+                    or uuid_value is not None
+                ):
+                    # The label, the color or the UUID belongs to the whole Compound
                     shapes.append((input_shape, Location()))
                 else:
                     shapes.extend((s, Location()) for s in input_shape)
