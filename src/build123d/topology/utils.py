@@ -52,40 +52,61 @@ license:
 
 from __future__ import annotations
 
-from math import radians, sin, cos, isclose
+from math import radians, sin, cos, isclose, ulp
 from typing import Any, TYPE_CHECKING
 
 from collections.abc import Iterable
 
-from nanocct.BRep import BRep_Builder
-from nanocct.BRepAdaptor import BRepAdaptor_Curve
+from nanocct.BRep import BRep_Builder, BRep_Tool
+from nanocct.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from nanocct.BRepCheck import BRepCheck_Analyzer
 from nanocct.BRepAlgoAPI import BRepAlgoAPI_Cut
-from nanocct.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from nanocct.BRepBuilderAPI import (
+    BRepBuilderAPI_Copy,
+    BRepBuilderAPI_MakeEdge,
+    BRepBuilderAPI_MakeFace,
+)
 from nanocct.BRepClass3d import BRepClass3d_SolidClassifier
 from nanocct.BRepGProp import BRepGProp, BRepGProp_Face
-from nanocct.BRepTools import BRepTools
-from nanocct.BRepLib import BRepLib_FindSurface
+from nanocct.BRepTools import BRepTools, BRepTools_ReShape
+from nanocct.BRepLib import BRepLib, BRepLib_FindSurface
 from nanocct.BRepOffsetAPI import BRepOffsetAPI_ThruSections
 from nanocct.BRepPrimAPI import BRepPrimAPI_MakePrism
+from nanocct.Geom import Geom_Plane
+from nanocct.GeomAbs import (
+    GeomAbs_BSplineCurve,
+    GeomAbs_BSplineSurface,
+    GeomAbs_BezierCurve,
+    GeomAbs_BezierSurface,
+    GeomAbs_Line,
+    GeomAbs_Plane,
+)
 from nanocct.GProp import GProp_GProps
-from nanocct.gp import gp_Pnt, gp_Vec
-from nanocct.ShapeFix import ShapeFix_Face, ShapeFix_Shape
+from nanocct.gp import gp_Dir, gp_Lin, gp_Pln, gp_Pnt, gp_Vec
+from nanocct.ShapeAnalysis import ShapeAnalysis_CanonicalRecognition
+from nanocct.ShapeFix import ShapeFix_Edge, ShapeFix_Face, ShapeFix_Shape
 from nanocct.TopAbs import TopAbs_Orientation, TopAbs_ShapeEnum
-from nanocct.TopExp import TopExp_Explorer
-from nanocct.NCollection import NCollection_List
+from nanocct.TopExp import TopExp, TopExp_Explorer
+from nanocct.NCollection import (
+    NCollection_IndexedDataMap,
+    NCollection_List,
+    NCollection_Map,
+)
 from nanocct.TopoDS import (
     TopoDS_Compound,
     TopoDS_Edge,
     TopoDS_Face,
+    TopoDS_Iterator,
     TopoDS_Shape,
     TopoDS_Shell,
     TopoDS_Vertex,
     TopoDS_Wire,
 )
+from nanocct.TopTools import TopTools_ShapeMapHasher
 from nanocct import TopoDS
-from nanocct.BRep import BRep_Tool
 from build123d.geometry import TOLERANCE, BoundBox, Vector, VectorLike
+
+from .history import ShapeHistory, tracked_subshapes
 
 from .shape_core import (
     Shape,
@@ -241,11 +262,267 @@ def _extrude_topods_shape(obj: TopoDS_Shape, direction: VectorLike) -> TopoDS_Sh
     return extrusion
 
 
+def _loft_curve_poles(curve: BRepAdaptor_Curve) -> list[gp_Pnt]:
+    """Bound the entire curve by its convex hull, in model coordinates."""
+    kind = curve.GetType()
+    if kind == GeomAbs_Line:
+        return [curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())]
+    if kind not in (GeomAbs_BSplineCurve, GeomAbs_BezierCurve):
+        return []
+
+    # The adaptor already applies the edge location to the returned spline.
+    spline = curve.BSpline() if kind == GeomAbs_BSplineCurve else curve.Bezier()
+    indices = range(1, spline.NbPoles() + 1)
+    if any(spline.Weight(i) <= 0 for i in indices):
+        return []
+    return [spline.Pole(i) for i in indices]
+
+
+def _loft_roundoff(points: Iterable[gp_Pnt]) -> float:
+    """Allow only floating-point noise at the model's coordinate scale.
+
+    Topological tolerances allow gaps at joins. Using them alone to decide
+    planarity can erase a small but representable twist. Allow a margin for
+    the transforms, plane fit and distance calculations instead.
+    """
+    scale = max(p.XYZ().Modulus() for p in points)
+    return 64 * ulp(max(1.0, scale))
+
+
+def _is_face_within_plane(
+    face: TopoDS_Face, surface: BRepAdaptor_Surface, plane: gp_Pln, limit: float
+) -> bool:
+    """Verify the spline and its independently stored boundaries against a plane.
+
+    IsPlane can succeed with a gap larger than requested, and the reported gap
+    can miss corners. Positive weights bound the entire patch by its poles.
+    """
+    spline = (
+        surface.BSpline()
+        if surface.GetType() == GeomAbs_BSplineSurface
+        else surface.Bezier()
+    )
+    surface_poles = []
+    for u in range(1, spline.NbUPoles() + 1):
+        for v in range(1, spline.NbVPoles() + 1):
+            if spline.Weight(u, v) <= 0:
+                return False
+            surface_poles.append(spline.Pole(u, v))
+    limit = min(limit, _loft_roundoff(surface_poles))
+    if any(plane.Distance(p) > limit for p in surface_poles):
+        return False
+
+    vertices = TopExp_Explorer(face, TopAbs_ShapeEnum.TopAbs_VERTEX)
+    while vertices.More():
+        vertex = TopoDS.Vertex(vertices.Current())
+        if plane.Distance(BRep_Tool.Pnt_s(vertex)) > limit:
+            return False
+        vertices.Next()
+
+    edges = TopExp_Explorer(face, TopAbs_ShapeEnum.TopAbs_EDGE)
+    while edges.More():
+        edge = TopoDS.Edge(edges.Current())
+        if not BRep_Tool.Degenerated_s(edge):
+            poles = _loft_curve_poles(BRepAdaptor_Curve(edge))
+            if not poles or any(plane.Distance(p) > limit for p in poles):
+                return False
+        edges.Next()
+    return True
+
+
+def _planar_loft_sides(
+    shape: TopoDS_Shape, caps: tuple[TopoDS_Shape, TopoDS_Shape], tolerance: float
+) -> list[tuple[TopoDS_Face, gp_Pln | None]]:
+    """Find flat sides. A None plane marks an already planar side."""
+    sides: list[tuple[TopoDS_Face, gp_Pln | None]] = []
+    faces = TopExp_Explorer(shape, TopAbs_ShapeEnum.TopAbs_FACE)
+    while faces.More():
+        face = TopoDS.Face(faces.Current())
+        faces.Next()
+        # A planar cap alone must not change the edges of a smooth loft.
+        if any(face.IsSame(cap) for cap in caps):
+            continue
+        surface_adaptor = BRepAdaptor_Surface(face)
+        kind = surface_adaptor.GetType()
+        if kind == GeomAbs_Plane:
+            sides.append((face, None))
+            continue
+        if kind not in (GeomAbs_BSplineSurface, GeomAbs_BezierSurface):
+            continue
+
+        plane = gp_Pln()
+        if not ShapeAnalysis_CanonicalRecognition(face).IsPlane(tolerance, plane):
+            continue
+        limit = min(tolerance, BRep_Tool.Tolerance_s(face))
+        if not _is_face_within_plane(face, surface_adaptor, plane, limit):
+            continue
+
+        fwd_face = TopoDS.Face(face.Oriented(TopAbs_Orientation.TopAbs_FORWARD))
+        u_min = surface_adaptor.FirstUParameter()
+        u_max = surface_adaptor.LastUParameter()
+        v_min = surface_adaptor.FirstVParameter()
+        v_max = surface_adaptor.LastVParameter()
+        sample_point = gp_Pnt()
+        sample_normal = gp_Vec()
+        gprop = BRepGProp_Face(fwd_face)
+        for fu, fv in ((0.5, 0.5), (0.25, 0.25), (0.75, 0.75)):
+            gprop.Normal(
+                u_min + fu * (u_max - u_min),
+                v_min + fv * (v_max - v_min),
+                sample_point,
+                sample_normal,
+            )
+            if sample_normal.Magnitude() > 1e-12:
+                break
+        if sample_normal.Magnitude() <= 1e-12:
+            continue
+        if gp_Vec(plane.Axis().Direction()).Dot(sample_normal) < 0:
+            plane = gp_Pln(plane.Location(), plane.Axis().Direction().Reversed())
+
+        sides.append((fwd_face, plane))
+    return sides
+
+
+def _canonicalize_loft_shape(
+    shape: TopoDS_Shape,
+    caps: tuple[TopoDS_Shape, TopoDS_Shape],
+    tolerance: float = TOLERANCE,
+) -> tuple[TopoDS_Shape, ShapeHistory | None]:
+    """Convert planar loft sides and their straight edges, keeping the raw
+    loft intact as a fallback if the rebuilt shape is invalid.
+    """
+    if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
+        return shape, None
+    sides = _planar_loft_sides(shape, caps, tolerance)
+    if not sides:
+        return shape, None
+
+    # Repairing pcurves and SameParameter can mutate shared edges and vertices.
+    copier = BRepBuilderAPI_Copy(shape)
+    working_shape = copier.Shape()
+    candidate_faces = NCollection_Map[TopoDS_Shape, TopTools_ShapeMapHasher]()
+    planar_candidates: list[tuple[TopoDS_Face, gp_Pln]] = []
+    for face, plane in sides:
+        copied_face = TopoDS.Face(copier.ModifiedShape(face))
+        candidate_faces.Add(copied_face)
+        if plane is not None:
+            planar_candidates.append((copied_face, plane))
+
+    edge_face_map = NCollection_IndexedDataMap[
+        TopoDS_Shape, NCollection_List[TopoDS_Shape], TopTools_ShapeMapHasher
+    ]()
+    TopExp.MapShapesAndAncestors_s(
+        working_shape,
+        TopAbs_ShapeEnum.TopAbs_EDGE,
+        TopAbs_ShapeEnum.TopAbs_FACE,
+        edge_face_map,
+    )
+
+    reshaper = BRepTools_ReShape()
+    builder = BRep_Builder()
+    replaced_edges = NCollection_Map[TopoDS_Shape, TopTools_ShapeMapHasher]()
+    replaced_faces = NCollection_Map[TopoDS_Shape, TopTools_ShapeMapHasher]()
+
+    # Replace each shared edge only once, leaving seams and degeneracies alone.
+    for i in range(1, edge_face_map.Extent() + 1):
+        edge = TopoDS.Edge(edge_face_map.FindKey(i))
+        if BRep_Tool.Degenerated_s(edge):
+            continue
+        incident_faces = edge_face_map.FindFromIndex(i)
+        if not any(candidate_faces.Contains(f) for f in incident_faces):
+            continue
+        if any(BRep_Tool.IsClosed_s(edge, TopoDS.Face(f)) for f in incident_faces):
+            continue
+
+        curve_adaptor = BRepAdaptor_Curve(edge)
+        if curve_adaptor.GetType() not in (GeomAbs_BSplineCurve, GeomAbs_BezierCurve):
+            continue
+
+        orig_edge_tol = BRep_Tool.Tolerance_s(edge)
+
+        fwd_edge = TopoDS.Edge(edge.Oriented(TopAbs_Orientation.TopAbs_FORWARD))
+        v1, v2 = TopoDS_Vertex(), TopoDS_Vertex()
+        TopExp.Vertices_s(fwd_edge, v1, v2, True)
+        if v1.IsNull() or v2.IsNull() or v1.IsSame(v2):
+            continue
+        p1, p2 = BRep_Tool.Pnt_s(v1), BRep_Tool.Pnt_s(v2)
+        if p1.Distance(p2) <= max(tolerance, orig_edge_tol):
+            continue
+
+        exact_line = gp_Lin(p1, gp_Dir(gp_Vec(p1, p2)))
+        poles = _loft_curve_poles(curve_adaptor)
+        edge_limit = min(tolerance, orig_edge_tol, _loft_roundoff((p1, p2)))
+        if not poles or any(exact_line.Distance(p) > edge_limit for p in poles):
+            continue
+        # Reject a collinear spline which doubles back or extends past an end.
+        direction = gp_Vec(exact_line.Direction())
+        projections = [gp_Vec(p1, p).Dot(direction) for p in poles]
+        if (
+            projections[0] < -edge_limit
+            or projections[-1] > p1.Distance(p2) + edge_limit
+            or any(a > b for a, b in zip(projections, projections[1:]))
+        ):
+            continue
+
+        edge_maker = BRepBuilderAPI_MakeEdge(exact_line, v1, v2)
+        if not edge_maker.IsDone():
+            continue
+        new_edge = edge_maker.Edge()
+        builder.UpdateEdge(new_edge, orig_edge_tol)
+        reshaper.Replace(fwd_edge, new_edge)
+        replaced_edges.Add(new_edge)
+
+    if not planar_candidates and replaced_edges.IsEmpty():
+        return shape, None
+
+    # Rebuild each flat face on its plane using the reshaped wires.
+    for fwd_face, plane in planar_candidates:
+        new_face = TopoDS_Face()
+        builder.MakeFace(new_face, Geom_Plane(plane), BRep_Tool.Tolerance_s(fwd_face))
+        wire_iter = TopoDS_Iterator(fwd_face)
+        while wire_iter.More():
+            builder.Add(new_face, reshaper.Apply(wire_iter.Value()))
+            wire_iter.Next()
+
+        reshaper.Replace(fwd_face, new_face)
+        replaced_faces.Add(new_face)
+
+    result = reshaper.Apply(working_shape)
+    if result.IsNull() or result.ShapeType() != shape.ShapeType():
+        return shape, None
+
+    edge_fixer = ShapeFix_Edge()
+    seen_result_faces = NCollection_Map[TopoDS_Shape, TopTools_ShapeMapHasher]()
+    res_face_exp = TopExp_Explorer(result, TopAbs_ShapeEnum.TopAbs_FACE)
+    while res_face_exp.More():
+        res_face = TopoDS.Face(res_face_exp.Current())
+        res_face_exp.Next()
+        if not seen_result_faces.Add(res_face):
+            continue
+        is_replaced_face = replaced_faces.Contains(res_face)
+        res_edge_exp = TopExp_Explorer(res_face, TopAbs_ShapeEnum.TopAbs_EDGE)
+        while res_edge_exp.More():
+            res_edge = TopoDS.Edge(res_edge_exp.Current())
+            res_edge_exp.Next()
+            if BRep_Tool.Degenerated_s(res_edge):
+                continue
+            if is_replaced_face or replaced_edges.Contains(res_edge):
+                edge_fixer.FixAddPCurve(res_edge, res_face, False)
+
+    BRepLib.SameParameter_s(result, tolerance, True)
+    if not BRepCheck_Analyzer(result).IsValid():
+        return shape, None
+
+    copy_history = ShapeHistory.from_algorithm(copier, [shape], working_shape)
+    copy_history.merge(ShapeHistory(reshaper.History()))
+    return result, copy_history
+
+
 def _make_loft(
     objs: Iterable[Vertex | Wire],
     filled: bool,
     ruled: bool = False,
-) -> TopoDS_Shape:
+) -> tuple[TopoDS_Shape, ShapeHistory]:
     """make loft
 
     Makes a loft from a list of wires and vertices. Vertices can appear only at the
@@ -262,7 +539,7 @@ def _make_loft(
         ValueError: Too few wires
 
     Returns:
-        TopoDS_Shape: Lofted object
+        tuple[TopoDS_Shape, ShapeHistory]: Lofted shape and its history
     """
     objs = list(objs)  # To determine its length
     if len(objs) < 2:
@@ -294,17 +571,39 @@ def _make_loft(
                 "The vertices must be at the beginning and end of the list"
             )
 
+    # ThruSections may modify the profiles even when there is nothing to
+    # canonicalize. Copy them together to retain shared topology and a mapping
+    # back to each original edge (SetMutableInput(False) omits that mapping).
+    inputs = [obj.wrapped for obj in objs]
+    copier = BRepBuilderAPI_Copy(_make_topods_compound_from_shapes(inputs))
+    sections = [copier.ModifiedShape(obj) for obj in inputs]
     loft_builder = BRepOffsetAPI_ThruSections(filled, ruled)
-
-    for obj in objs:
-        if isinstance(obj.wrapped, TopoDS_Vertex):
-            loft_builder.AddVertex(obj.wrapped)
-        elif isinstance(obj.wrapped, TopoDS_Wire):
-            loft_builder.AddWire(obj.wrapped)
-
+    for section in sections:
+        if section.ShapeType() == TopAbs_ShapeEnum.TopAbs_VERTEX:
+            loft_builder.AddVertex(TopoDS.Vertex(section))
+        else:
+            loft_builder.AddWire(TopoDS.Wire(section))
     loft_builder.Build()
+    raw_shape = loft_builder.Shape()
 
-    return loft_builder.Shape()
+    # A split section edge may disappear and still generate several faces.
+    # Merging the copy first would lose those generated descendants.
+    loft_history = ShapeHistory.from_algorithm(loft_builder, sections, raw_shape)
+    history = ShapeHistory(brought=inputs)
+    for original in tracked_subshapes(inputs):
+        copied = copier.ModifiedShape(original)
+        for generated in loft_history.generated(copied):
+            history.wrapped.AddGenerated(original, generated)
+        if loft_history.is_removed(copied):
+            history.wrapped.Remove(original)
+        else:
+            for modified in loft_history.modified(copied) or [copied]:
+                history.add_modified(original, modified)
+
+    caps = (loft_builder.FirstShape(), loft_builder.LastShape())
+    canonical_shape, canonical_history = _canonicalize_loft_shape(raw_shape, caps)
+    history.merge(canonical_history)
+    return canonical_shape, history
 
 
 def _make_topods_face_from_wires(

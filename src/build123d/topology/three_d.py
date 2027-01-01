@@ -2042,7 +2042,8 @@ class Solid(Mixin3D[TopoDS_Solid]):
         Returns:
             Solid: Lofted object
         """
-        return cls(TopoDS.Solid(_make_loft(objs, True, ruled)))
+        shape, history = _make_loft(objs, True, ruled)
+        return cls(TopoDS.Solid(shape))._made_by(history)
 
     @classmethod
     @deprecated("Solid.make_loft is deprecated; use Solid.loft instead.")

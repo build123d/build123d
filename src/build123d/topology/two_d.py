@@ -3584,7 +3584,8 @@ class Shell(Mixin2D[TopoDS_Shell]):
         Returns:
             Shell: Lofted object
         """
-        return cls(TopoDS.Shell(_make_loft(objs, False, ruled)))
+        shape, history = _make_loft(objs, False, ruled)
+        return cls(TopoDS.Shell(shape))._made_by(history)
 
     @classmethod
     @deprecated("Shell.make_loft is deprecated; use Shell.loft instead.")
