@@ -33,7 +33,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "nanocct >= 8.0.2.3, < 8.1",
+    "nanocct >= 8.0.2.3, < 8.0.3",
     "typing_extensions >= 4.16.0, < 5",
     "numpy >= 2, < 3",
     "svgpathtools >= 1.5.1, < 2",
