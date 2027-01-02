@@ -324,7 +324,10 @@ def import_stl(file_name: PathLike | str | bytes, model_unit: Unit = Unit.MM) ->
         Face: STL model
     """
     # Read STL file
-    reader = RWStl.ReadFile_s(fsdecode(file_name))
+    stl_path = fsdecode(file_name)
+    reader = RWStl.ReadFile_s(stl_path)
+    if reader is None:  # the file is missing or is not an STL
+        raise ValueError(f"Could not import {stl_path}")
 
     # Check for any required scaling
     if model_unit == Unit.MM:

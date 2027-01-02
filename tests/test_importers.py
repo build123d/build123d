@@ -578,6 +578,20 @@ def test_stl_import_rescale_units_invalid(unit="invalid"):
         importer = import_stl(stl_file, unit)
 
 
+@pytest.mark.parametrize("unit", (Unit.MM, Unit.IN), ids=["MM", "IN"])
+def test_stl_import_missing_file(unit, tmp_path):
+    with pytest.raises(ValueError, match="Could not import .*missing.stl"):
+        import_stl(tmp_path / "missing.stl", unit)
+
+
+@pytest.mark.parametrize("unit", (Unit.MM, Unit.IN), ids=["MM", "IN"])
+def test_stl_import_unreadable_file(unit, tmp_path):
+    not_stl = tmp_path / "not_stl.stl"
+    not_stl.write_text("<html>404: Not Found</html>")
+    with pytest.raises(ValueError, match="Could not import .*not_stl.stl"):
+        import_stl(not_stl, unit)
+
+
 class ImportSVGValidation(unittest.TestCase):
     def test_unexpected_shape_type(self):
         """The SVG document only ever yields wires and faces; the guard is a
