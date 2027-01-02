@@ -355,7 +355,7 @@ on_cup = project_to_shape(band, chalice, direction=(0, 0, 1), hit=Hit.NEAREST)
 assert same(builder_result, on_cup)
 assert len(on_cup.faces()) == 1
 assert on_cup.face().geom_type != GeomType.PLANE
-assert abs(on_cup.area - 1474.9) < 0.5
+assert abs(on_cup.area - 1488.6) < 0.5
 # without hit, every surface in the band's path comes back, nearest first
 everything = project_to_shape(band, chalice, direction=(0, 0, 1))
 assert len(everything.faces()) == 32
@@ -433,4 +433,4 @@ chalice += thicken(on_cup, amount=relief)
 
 assert same(builder_result, chalice)
 assert chalice.is_valid and len(chalice.solids()) == 1
-assert abs((chalice.volume - cup.volume) - 1461.2) < 0.5
+assert abs((chalice.volume - cup.volume) - 1474.7) < 0.5

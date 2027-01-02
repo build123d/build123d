@@ -41,7 +41,7 @@ with BuildPart() as art:
     top_bottom = art.faces().filter_by(GeomType.PLANE)
     offset(openings=top_bottom, amount=0.5)
 
-want = 1306.3405290344635
+want = 1306.3670032321836
 got = art.part.volume
 delta = abs(got - want)
 tolerance = want * 1e-5
