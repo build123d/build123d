@@ -1834,10 +1834,12 @@ class GeomEncoder(json.JSONEncoder):
     list that represents the underlying data. Any other object types are handled by
     the standard encoder.
 
-    The inverse decoding is performed by the ``geometry_hook`` static method, which
-    expects the dictionary to have precisely one key from the known geometry types.
-    It then uses a class registry (``CLASS_REGISTRY``) to look up and instantiate
-    the appropriate class with the provided values.
+    The inverse decoding is performed by the ``geometry_hook`` static method.
+    A dictionary with precisely one key from the known geometry types is
+    converted using a class registry (``CLASS_REGISTRY``) to instantiate the
+    appropriate class with the provided values. Other dictionaries, such as
+    the enclosing object in the example below, are returned unchanged so
+    geometry objects can be nested inside ordinary JSON data.
 
     **Usage Example**::
 
@@ -1879,10 +1881,13 @@ class GeomEncoder(json.JSONEncoder):
     @staticmethod
     def geometry_hook(json_dict):
         """Convert dictionaries back into geometry objects for decoding."""
-        if len(json_dict.items()) != 1:
+        if len(json_dict) == 1:
+            key, value = next(iter(json_dict.items()))
+            if key in CLASS_REGISTRY:
+                return CLASS_REGISTRY[key](*value)
+        elif json_dict and all(key in CLASS_REGISTRY for key in json_dict):
             raise ValueError(f"Invalid geometry json object {json_dict}")
-        for key, value in json_dict.items():
-            return CLASS_REGISTRY[key](*value)
+        return json_dict
 
 
 class Location:
