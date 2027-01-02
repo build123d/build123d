@@ -72,6 +72,22 @@ class TestGeomEncode(unittest.TestCase):
         vector = json.loads(v_json, object_hook=GeomEncoder.geometry_hook)
         self.assertEqual(Vector(1, 2, 4), vector)
 
+    def test_as_json_nested_in_plain_object(self):
+        data = {
+            "my_axis": Axis.Y,
+            "my_vector": Vector(0, 1, 2),
+            "name": "example",
+            "count": 2,
+        }
+        decoded = json.loads(
+            json.dumps(data, cls=GeomEncoder),
+            object_hook=GeomEncoder.geometry_hook,
+        )
+        self.assertEqual(decoded["my_axis"], Axis.Y)
+        self.assertEqual(decoded["my_vector"], Vector(0, 1, 2))
+        self.assertEqual(decoded["name"], "example")
+        self.assertEqual(decoded["count"], 2)
+
     def test_as_json_error(self):
         with self.assertRaises(TypeError):
             json.dumps(Matrix(), cls=GeomEncoder)
