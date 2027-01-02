@@ -1053,7 +1053,7 @@ class Axis(metaclass=AxisMeta):
 
     def _intersect_axis(self, axis: Axis) -> Vector | Axis | None:
         """Find intersection of this axis and another axis."""
-        if self.is_coaxial(axis):
+        if self.is_coaxial(axis, allow_opposite=True):
             return self
         if self.is_skew(axis):
             return None
